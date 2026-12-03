@@ -23,8 +23,14 @@ function Start-FixtureProcess([string]$File, [string]$Arguments) {
     $startInfo.UseShellExecute = $false
     $startInfo.RedirectStandardInput = $true
     $startInfo.RedirectStandardOutput = $true
+    $startInfo.StandardOutputEncoding = [Text.UTF8Encoding]::new($false)
     $startInfo.CreateNoWindow = $true
-    $child = [Diagnostics.Process]::Start($startInfo)
+    $originalEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
+        $child = [Diagnostics.Process]::Start($startInfo)
+    }
+    finally { [Console]::InputEncoding = $originalEncoding }
     $children.Add($child)
     $child.StandardInput.AutoFlush = $true
     return $child
@@ -42,12 +48,13 @@ function Invoke-Rpc([Diagnostics.Process]$Client, [string]$Method, [hashtable]$P
     $request = @{ jsonrpc = '2.0'; id = $script:requestId; method = $Method; params = $Parameters }
     $Client.StandardInput.WriteLine(($request | ConvertTo-Json -Depth 8 -Compress))
     $response = (Read-Line $Client $Method) | ConvertFrom-Json
-    Assert-True ($response.id -eq $script:requestId) "Unexpected response ID for $Method."
+    Assert-True ($response.id -eq $script:requestId) "Unexpected response ID for $Method (expected $script:requestId, received '$($response.id)', error '$($response.error.code)')."
     return $response
 }
 
-function Initialize-Mcp([string]$ProfilePath) {
+function Initialize-Mcp([string]$ProfilePath, [switch]$WithUtf8Bom) {
     $client = Start-FixtureProcess $Executable ('--data-dir "' + $ProfilePath + '"')
+    if ($WithUtf8Bom) { $client.StandardInput.Write([char]0xfeff) }
     $response = Invoke-Rpc $client 'initialize' @{
         protocolVersion = '2025-11-25'; capabilities = @{}; clientInfo = @{ name = 'RelayDesk live SSH test'; version = '1' }
     }
@@ -236,7 +243,11 @@ internal static class LiveSshFixture
     if ($LASTEXITCODE -ne 0) { throw 'Live SSH fixture compilation failed.' }
 
     $fixture = Start-FixtureProcess $fixtureBinary ('"' + $profileDirectory + '"')
-    $client = Initialize-Mcp $profileDirectory
+    $client = Initialize-Mcp $profileDirectory -WithUtf8Bom
+    $client.StandardInput.WriteLine(([string][char]0xfeff) + '{"jsonrpc":"2.0","id":9000,"method":"ping"}')
+    $invalidFrame = (Read-Line $client 'noninitial BOM rejection') | ConvertFrom-Json
+    Assert-True ($null -eq $invalidFrame.id -and $invalidFrame.error.code -eq -32700) 'A BOM inside the JSON-RPC stream was accepted.'
+    Assert-True ($null -ne (Invoke-Rpc $client 'ping').result) 'A normal frame after the rejected BOM did not parse.'
     $isolated = Initialize-Mcp $isolatedDirectory
     Assert-True (@(Get-SharedSessions $client).Count -eq 0) 'A session was visible before sharing.'
     Assert-True ((Invoke-McpTool $client 'run_shared_ssh_command' @{ sessionId = ('a' * 32); command = 'show version' }).isError) 'A command ran without an active share.'

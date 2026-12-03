@@ -1,42 +1,37 @@
 # RelayDesk
 
-RelayDesk is a local Windows SSH workspace with an MCP interface for the hosts and terminal sessions you authorize. It includes persistent per-host access, optional local password sign-in, a colored VT terminal, tabs and split panes, interactive agent controls, local history and replay, SFTP editing, SSH tools, and an optional local-model assistant.
+RelayDesk keeps SSH terminals on your Windows PC and lets you choose which hosts or live sessions your AI assistant can access.
 
-It runs from an extracted folder on 64-bit Windows 10 version 1809 or newer with .NET Framework and Windows OpenSSH. Keep `RelayDesk.exe` and `RelayDesk-mcp.exe` from the same build together. Building the source or installing an updated folder is required to use features that are absent from an older executable.
+## Quickstart
+
+1. [Download RelayDesk for Windows (ZIP)](https://github.com/Farleykri/RelayDesk/releases/latest/download/RelayDesk-Windows-x64.zip).
+2. Extract the ZIP into a folder you want to keep, then open **RelayDesk.exe**. Keep **RelayDesk.exe** and **RelayDesk-mcp.exe** together.
+3. Choose **+ New host**. Enter a name and hostname or IP address. Under **Credentials**, enter your SSH username and optional password, then choose **Save host**. A password is saved encrypted on this PC; entering one enables automatic sign-in, which you can uncheck.
+4. Select the host and choose **Open SSH**. For a new server, choose **Verify SSH identity**, compare the offered fingerprint with the server console or another trusted source, then paste that trusted fingerprint and enroll the matching key. The connection then continues. If needed, sign in using the masked password field.
+5. Open **Agent access → Copy MCP configuration**. Paste it into your AI client's local MCP server settings, following that client's instructions, then reload the connection. The paste location and accepted configuration format depend on the client.
+6. After signing in, choose **Share session** to let the assistant use this connection. For ongoing access, enable **Allow persistent local MCP access to this host** in **Edit host**. You can pause access or take control at any time.
+
+Keep RelayDesk running while your assistant uses a host. You can add more hosts and open them in tabs, split panes, or a watch grid.
+
+**Requirements:** 64-bit Windows 10 version 1809 or newer, .NET Framework 4.8, and the Windows **OpenSSH Client** optional feature. Your AI client must support local stdio MCP servers. RelayDesk connects directly to your SSH hosts and stores passwords and settings locally; output requested by a cloud AI client is sent to that client.
 
 ## Updates
 
 Choose **Check for updates** in the app, then **Download update**. RelayDesk verifies the official GitHub release package and both executable checksums. **Install and restart** asks for your permission before closing SSH sessions and replacing app files. Local hosts, passwords and history stay in place, and rollback copies are retained. There are no silent installs or startup update checks. Isolated `--data-dir` instances do not install updates. See [SECURITY.md](SECURITY.md) for the release trust model and unsigned-binary limitation.
 
-Maintainers can run `.\Package.ps1` after building both binaries. It creates `artifacts\RelayDesk-Windows-x64.zip` and `artifacts\RelayDesk-update.json`; attach both to a stable GitHub release tagged with the matching `vMAJOR.MINOR.PATCH` version. Packaging includes only the two binaries, README and MIT license. Existing artifacts are never overwritten.
+## Sessions and access
 
-## License
+Persistent permission lets the assistant open that saved host while RelayDesk is running, without requiring a new **Share session** click after every login. The terminal becomes available after authentication under the host's command policy. Hosts without this grant require **Share session** for each connection.
 
-[MIT](LICENSE). You may use, modify and redistribute RelayDesk, including commercially, while retaining the license notice. The software is provided without warranty.
-
-## Start from a checkout
-
-Use 64-bit Windows PowerShell 5.1 with .NET Framework 4.8 and the Windows **OpenSSH Client** optional feature installed. No Node.js, Python, browser runtime, or package restore is required. Clone or download this repository, open PowerShell in its folder, then build and start the desktop:
-
-```powershell
-.\Build.ps1
-.\release\RelayDesk.exe
-```
-
-The build creates the two executables in `release`; generated binaries and local application data are not part of the source checkout. If PowerShell blocks a downloaded script, review the file and your local execution policy before running it. Building does not connect to any SSH hosts.
-
-## Open hosts and choose MCP access
-
-1. Keep `RelayDesk.exe` and `RelayDesk-mcp.exe` together. Add a local stdio server to your MCP client with `command` set to the absolute path of `RelayDesk-mcp.exe` and no arguments. **Agent access** in RelayDesk shows the configuration for that folder. Reload an existing MCP connection after changing its executable.
-2. Add a host with **+ New host**, select it, and choose **Open SSH**. It opens in the **Sessions** workspace. Sign in using the masked password or passphrase field when prompted.
-3. For persistent access, enable **Allow persistent local MCP access to this host** in **Edit host**. The agent can then select that saved host with `list_mcp_hosts` and `open_mcp_host`, without requiring a new **Share session** click after every login. The terminal becomes available after authentication under that host's command policy. Hosts without this grant still require **Share session** for each connection.
-4. **Pause MCP host** or **Take control** durably pauses a persistent host, including future agent-open requests. Use **Resume MCP** or clear the host's pause setting to resume. For manual-only sessions, **Stop sharing** revokes that session's access. Closing a session disconnects it; **Reconnect** starts a new SSH connection and does not bypass authentication or a saved pause.
+**Pause MCP host** or **Take control** durably pauses a persistent host, including future agent-open requests. Use **Resume MCP** or clear the host's pause setting to resume. For manual-only sessions, **Stop sharing** revokes that session's access. Closing a session disconnects it; **Reconnect** starts a new SSH connection and does not bypass authentication or a saved pause.
 
 Return to **Hosts** to add or open more hosts while the workspace stays open. Use **Tabs**, **Split**, or **Watch grid** to arrange their actual live terminals. Drag tabs to reorder them, and use a tab's close button to disconnect only that session. Badges distinguish private, shared, and agent-active sessions. Closing the main RelayDesk window closes all SSH sessions.
 
 **Save workspace** keeps the open host IDs and layout locally. **Restore workspace** on the Hosts page reconnects saved hosts only when you request it. Starting the app does not automatically restore those tabs. An authorized MCP client can separately request a persistent host connection while RelayDesk is running. Persistent grants apply after successful login; restored manual-only sessions remain private until shared.
 
 **Agent access → Allow persistent MCP access by default for hosts I add** controls the default for newly created or imported direct-SSH hosts. Existing hosts keep their saved grants until edited; a future-host default is not a retroactive grant. The same page lists host access states and provides **Pause all MCP hosts** and **Resume enabled hosts**. These controls do not enable the separate fixed diagnostic or approved-file permissions.
+
+## SSH identity verification
 
 Before a direct OpenSSH tab connects, RelayDesk checks for a saved SSH identity. An unfamiliar host pauses at a visible **Verify SSH identity** banner above the terminal. Choose its verification button; the dialog scans the configured host automatically. Compare its SHA256 fingerprint with the server console or another independently trusted source, then paste that expected fingerprint to enroll the matching key in Windows OpenSSH `known_hosts`. Successful enrollment continues the connection automatically. Cancel leaves it paused. A scan alone does not verify identity, and existing conflicting or revoked identities are never replaced. Strict host-key checking stays enabled. **Session tools → Verify host key** and **Host tools → Host identity** remain available; jump-host routes use the existing strict OpenSSH verification path and administration tools. RelayDesk saves profile details and optional identity file paths in `%LOCALAPPDATA%\RelayDesk\profiles.json`. Passwords remain local.
 
@@ -57,13 +52,9 @@ A sharing duration of `0` lasts until you stop sharing; a positive duration expi
 
 The colored terminal supports cursor addressing, alternate screens, scrolling regions, and 16/256/truecolor output. Select text to copy it, and use **Ctrl+mouse wheel** to change the font size. The expandable **Session tools, recording and interactive keys** panel provides takeover, reconnect, history, files, snapshots, snippets, and named terminal keys. Password-field entry remains local; MCP input tools refuse recognized password prompts.
 
-## Set up the local client
+## AI client setup and tool reference
 
-The desktop app's **Agent access** page has copyable local MCP configuration. From a source checkout, this prints the executable path to use as the command for a stdio MCP server:
-
-```powershell
-(Resolve-Path '.\release\RelayDesk-mcp.exe').Path
-```
+Choose **Agent access → Copy MCP configuration** and paste it into your client's local MCP server settings. Use the client's instructions for its configuration format and reload the connection after changing it. For manual setup, the stdio server command is the absolute path to **RelayDesk-mcp.exe** in your extracted folder, with no arguments for the normal store.
 
 MCP clients use different configuration formats; choose stdio transport and leave server arguments empty for the normal store. If you run the desktop with `--data-dir`, pass the same `--data-dir` and absolute path to the MCP helper. The MCP server exposes 17 tools. The RelayDesk desktop app must remain running for approved-host discovery and terminal access; there is no hosted relay or always-on cloud broker.
 
@@ -138,13 +129,22 @@ RelayDesk opens SSH connections directly from this PC. Policy checks, credential
 
 Using RelayDesk through ChatGPT still sends the requested tool output to ChatGPT. The optional loopback model provides a local-inference workflow, subject to the model service's own configuration. RelayDesk does not require a hosted relay, cloud account, or cloud synchronization service.
 
-## Build from source
+## Developers
+
+### Build from source
+
+Use 64-bit Windows PowerShell 5.1 with .NET Framework 4.8. Clone or download the source repository, open PowerShell in its folder, then build and start the desktop. No Node.js, Python, browser runtime, or package restore is required.
 
 ```powershell
 .\Build.ps1
+.\release\RelayDesk.exe
 ```
 
-The build uses the inbox .NET Framework C# compiler with C# 5 and warnings treated as errors, and writes both executables into `release`. The application source is in `src`; `tests` contains isolated terminal, desktop, MCP, session-control, SSH-tool, history, assistant, and file-workflow checks. Building to a separate folder avoids replacing a running application:
+The build uses the inbox .NET Framework C# compiler with C# 5 and warnings treated as errors, and writes both executables into `release`. Generated binaries and local application data are not part of the source checkout. If PowerShell blocks a downloaded script, review the file and your local execution policy before running it. Building does not connect to any SSH hosts.
+
+### Test
+
+The application source is in `src`; `tests` contains isolated terminal, desktop, MCP, session-control, SSH-tool, history, assistant, updater, and file-workflow checks. Building to a separate folder avoids replacing a running application:
 
 ```powershell
 $build = Join-Path $env:TEMP ('RelayDesk-build-' + [Guid]::NewGuid().ToString('N'))
@@ -159,3 +159,11 @@ $build = Join-Path $env:TEMP ('RelayDesk-build-' + [Guid]::NewGuid().ToString('N
 Tests create isolated stores under the system temporary directory. Set `RELAYDESK_TEST_ROOT` to an absolute directory to put their per-run folders elsewhere, for example on a dedicated scratch drive. They do not use your normal RelayDesk profiles or saved passwords. Some fixtures retain their isolated files and print their location for inspection. Tests that accept `-Executable` default to the checkout's `release` folder; build first or pass the binary you intend to check. Run `Test-Desktop.ps1 -Executable (Join-Path $build 'RelayDesk.exe')` separately in an interactive desktop: it opens and operates test windows. `Test-AgentFiles.ps1 -Approval` is an optional manual approval exercise; the normal automated invocation omits that switch.
 
 Isolated fixtures do not establish authentication or compatibility with every real switch, SFTP server, tunnel destination, or local model. Keep existing profiles and backups when upgrading. Restarting the app closes its live SSH sessions. Persistent grants survive restart, but connections still require host-key verification and successful authentication; manual-only sessions must be shared again.
+
+### Package a release
+
+Run `.\Package.ps1` after building both binaries. It creates `artifacts\RelayDesk-Windows-x64.zip` and `artifacts\RelayDesk-update.json`; attach both to a stable GitHub release tagged with the matching `vMAJOR.MINOR.PATCH` version. Packaging includes only the two binaries, README and MIT license. Existing artifacts are never overwritten.
+
+## License
+
+[MIT](LICENSE). You may use, modify and redistribute RelayDesk, including commercially, while retaining the license notice. The software is provided without warranty.

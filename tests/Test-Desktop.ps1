@@ -171,8 +171,8 @@ function Read-TestProfiles {
     }
     try {
         $reader = [IO.StreamReader]::new($stream)
-        $profiles = @($reader.ReadToEnd() | ConvertFrom-Json)
-        return $profiles
+        $profiles = $reader.ReadToEnd() | ConvertFrom-Json
+        foreach ($profile in $profiles) { $profile }
     }
     finally {
         if ($reader) { $reader.Dispose() }

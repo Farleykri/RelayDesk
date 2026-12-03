@@ -11,6 +11,10 @@
 *.pdb
 *.zip
 *.log
+*.jsonl
+*.key
+*.sqlite*
+*.db
 *.sarif
 *.tmp
 *.bak
@@ -27,6 +31,7 @@
 **/known_hosts*
 **/id_rsa*
 **/id_ed25519*
+**/id_ecdsa*
 *.ppk
 *.pem
 *.pfx

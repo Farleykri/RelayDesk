@@ -156,9 +156,11 @@ internal static class RelayDeskMcp
         Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
+            TextReader input = Console.In;
+            if (input.Peek() == '\ufeff') input.Read();
             bool oversized;
             string line;
-            while ((line = ReadRequest(Console.In, out oversized)) != null)
+            while ((line = ReadRequest(input, out oversized)) != null)
             {
                 if (oversized)
                     Write(Error(null, -32700, "Request exceeds the input limit."));
