@@ -1,0 +1,26 @@
+# Security
+
+RelayDesk is provided as is under the MIT license, without warranty. Security checks reduce risk; they do not establish that the application is free of vulnerabilities.
+
+## Reporting a vulnerability
+
+Use [GitHub private vulnerability reporting](https://github.com/Farleykri/RelayDesk/security/advisories/new). Please include the affected version and a minimal reproduction using synthetic hosts and credentials. Do not post passwords, private keys, transcripts, host inventories or personal configuration in a public issue.
+
+## Trust boundaries
+
+- The Windows user account is the local security boundary. DPAPI protects saved credentials for that account. It does not protect them from malicious software running as the same account, or from an administrator who controls the machine.
+- The local MCP transport uses Windows named pipes scoped to the account and data directory. Host grants, pause, policy, expiry and connection identity are checked before agent input. A local MCP client you authorize can receive terminal output and perform permitted remote actions.
+- SSH host-key verification remains strict. First-use enrollment requires a matching fingerprint obtained independently; changed identities are never replaced automatically.
+- Diagnostic command filters are convenience restrictions, not a substitute for a remote account with limited privileges. An authorized terminal may have administrative access.
+- Recording is opt-in. Remote output may contain secrets. Audit records are readable local JSON after best-effort redaction; review exports before sharing them. Never commit application data or private keys, including encrypted vault records.
+- The local-model assistant accepts loopback endpoints only. Updates contact the fixed GitHub repository only after you request a check/download. Terminal output sent through MCP is subject to the MCP client's data handling.
+
+## Updates
+
+Updates are optional. Download and install are separate actions; installation requires a default-No confirmation and closes active SSH sessions. The updater accepts stable releases from this repository, validates package and executable SHA256 hashes, rejects unexpected archive paths/files, and keeps rollback copies. It does not elevate privileges or modify hosts, passwords or history.
+
+The release manifest and package are authenticated by GitHub HTTPS and the repository's release permissions. The binaries are not independently code-signed. Checksums detect corruption and mismatched files; compromise of the GitHub publishing account remains a trust risk. Repository maintainers should protect release access with strong account authentication.
+
+## Supported versions
+
+Security fixes target the newest stable release. Build from reviewed source if you need to inspect or modify the application. See the README for isolated test commands and update limitations.

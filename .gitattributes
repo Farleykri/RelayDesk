@@ -1,0 +1,8 @@
+* text=auto
+*.cs text
+*.ps1 text
+*.xaml text
+*.md text
+*.yml text eol=lf
+*.toml text eol=lf
+LICENSE text eol=lf
