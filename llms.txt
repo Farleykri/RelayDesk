@@ -1,0 +1,17 @@
+# RelayDesk
+
+> A local Windows SSH workspace that lets users choose which terminals their AI assistant can access. Local stdio MCP, explicit host grants, Windows-protected credentials, and approved updates.
+
+## Install
+
+- [Installation guide for people and AI assistants](https://github.com/Farleykri/RelayDesk/blob/main/INSTALL.md): capability requirements, reviewed per-user helper, verification, and approval boundaries.
+- [Installer source](https://github.com/Farleykri/RelayDesk/blob/main/scripts/Install-RelayDesk.ps1): download and verify the official Windows release; review before execution.
+- [Latest Windows release](https://github.com/Farleykri/RelayDesk/releases/latest): prebuilt application and checksum manifest.
+
+## Use and develop
+
+- [README](https://github.com/Farleykri/RelayDesk): screenshots and quick start.
+- [Reference](https://github.com/Farleykri/RelayDesk/blob/main/docs/REFERENCE.md): SSH setup, MCP tools, access policies, storage, build and test details.
+- [Security](https://github.com/Farleykri/RelayDesk/blob/main/SECURITY.md): local trust boundaries, update verification, unsigned binaries and vulnerability reporting.
+- [Agent guide](https://github.com/Farleykri/RelayDesk/blob/main/AGENTS.md): scoped instructions for an explicitly requested installation or code change.
+- [MIT license](https://github.com/Farleykri/RelayDesk/blob/main/LICENSE): reuse conditions and no-warranty disclaimer.

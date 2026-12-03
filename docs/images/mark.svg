@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 96 96" role="img" aria-labelledby="title desc">
+  <title id="title">RelayDesk</title>
+  <desc id="desc">A mint terminal prompt on a dark rounded square.</desc>
+  <rect x="1" y="1" width="94" height="94" rx="24" fill="#111820" stroke="#2c3b48" stroke-width="2"/>
+  <path d="m25 29 20 19-20 19" fill="none" stroke="#8ae4c0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M52 67h20" fill="none" stroke="#8ae4c0" stroke-width="8" stroke-linecap="round"/>
+</svg>
