@@ -39,8 +39,8 @@ internal static class FeatureWindowsFixture
         Invoke(history, "SetRecording", "replay-fixture", true);
         Invoke(history, "RecordOutput", profile, "replay-fixture", "\u001b[31mFixture replay output\u001b[0m\r\n");
         Invoke(history, "SetRecording", "replay-fixture", false);
-        Invoke(history, "SaveSnapshot", profile, "Before fixture", "configure vlan fixture tag 1\n");
-        Invoke(history, "SaveSnapshot", profile, "After fixture", "configure vlan fixture tag 2\n");
+        object savedBefore = Invoke(history, "SaveSnapshot", profile, "Before fixture", "configure vlan fixture tag 1\n");
+        object savedAfter = Invoke(history, "SaveSnapshot", profile, "After fixture", "configure vlan fixture tag 2\n");
 
         var application = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         var windows = new List<Window>();
@@ -64,9 +64,20 @@ internal static class FeatureWindowsFixture
             var snapshotText = Find(historyWindow, "HistorySnapshotText") as TextBox;
             var snapshots = FindSnapshotList(historyWindow);
             Check(compare != null && snapshotText != null && snapshots != null && snapshots.Items.Count == 2, "The snapshot comparison controls did not load saved snapshots.");
-            snapshots.SelectedItems.Add(snapshots.Items[0]); snapshots.SelectedItems.Add(snapshots.Items[1]);
+            object before = null, after = null;
+            foreach (object item in snapshots.Items)
+            {
+                string id = (string)item.GetType().GetProperty("Id", Flags).GetValue(item, null);
+                if (id == (string)savedBefore.GetType().GetProperty("Id", Flags).GetValue(savedBefore, null)) before = item;
+                if (id == (string)savedAfter.GetType().GetProperty("Id", Flags).GetValue(savedAfter, null)) after = item;
+            }
+            Check(before != null && after != null, "The snapshot list did not retain the saved snapshot identities.");
+            DateTime baseline = new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            Set(before, "TimestampUtc", baseline); Set(after, "TimestampUtc", baseline.AddMinutes(1));
+            snapshots.SelectedItems.Add(after); snapshots.SelectedItems.Add(before);
             compare.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Check(snapshotText.Text.Contains("- configure vlan fixture tag 1") && snapshotText.Text.Contains("+ configure vlan fixture tag 2"), "The History window could not compare its isolated snapshots.");
+            Check(snapshotText.Text.StartsWith("--- Before fixture", StringComparison.Ordinal) && snapshotText.Text.Contains("+++ After fixture") &&
+                snapshotText.Text.Contains("- configure vlan fixture tag 1") && snapshotText.Text.Contains("+ configure vlan fixture tag 2"), "The History window could not compare its isolated snapshots in timestamp order.");
 
             Window tools = Open(assembly, "RelayDesk.HostToolsWindow", new object[] { profile, null, null }, windows);
             Check(Find(tools, "CredentialSecretInput") is PasswordBox, "The Host tools window did not construct its local credential input.");
