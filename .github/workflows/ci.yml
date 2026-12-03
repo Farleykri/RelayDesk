@@ -12,8 +12,6 @@ jobs:
   windows:
     runs-on: windows-2022
     timeout-minutes: 20
-    env:
-      RELAYDESK_TEST_ROOT: ${{ runner.temp }}\RelayDesk.Tests
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +21,9 @@ jobs:
         run: .\Build.ps1
       - name: Isolated regression checks
         shell: powershell
-        run: .\tests\Run-Tests.ps1
+        run: |
+          $env:RELAYDESK_TEST_ROOT = Join-Path $env:RUNNER_TEMP 'RelayDesk.Tests'
+          .\tests\Run-Tests.ps1
 
   secrets:
     runs-on: ubuntu-latest
