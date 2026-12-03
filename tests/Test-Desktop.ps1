@@ -307,6 +307,10 @@ try {
     $restoredProfile = Read-TestProfile
     if ($restoredProfile.Id -ne $profile.Id) { throw 'Editing or restarting changed the host ID.' }
     Invoke-Control 'AgentNavButton'
+    $connector = Find-Control 'McpSetupButton'
+    if ($connector.Current.IsOffscreen) { throw 'The assistant connection button was not visible on Agent access.' }
+    $manualConfiguration = Find-Control 'ManualMcpConfig'
+    $manualConfiguration.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand()
     [void](Find-Control 'AgentConfigCopyButton')
     $newHostDefault = (Find-Control 'DefaultPersistentMcpCheck').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
     if ($newHostDefault.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) {

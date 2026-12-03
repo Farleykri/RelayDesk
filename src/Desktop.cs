@@ -127,6 +127,7 @@ namespace RelayDesk
             Find<Button>("HostToolsButton").Click += delegate { OpenHostTools(); };
             Find<Button>("LocalTerminalButton").Click += delegate { Run(Platform.StartTerminal, "Opened local PowerShell."); };
             Find<Button>("UpdatesButton").Click += delegate { new UpdateWindow(window).ShowDialog(); };
+            Find<Button>("McpSetupButton").Click += delegate { new McpSetupWindow(window).ShowDialog(); };
             Find<Button>("ConnectButton").Click += delegate { OpenSsh(); };
             Find<Button>("SftpButton").Click += delegate { if (Selected != null) new FileBrowserWindow(Selected) { Owner = window }.Show(); };
             Find<Button>("PuttyButton").Click += delegate { Connect(Platform.StartPutty, "PuTTY"); };

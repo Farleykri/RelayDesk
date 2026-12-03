@@ -39,6 +39,8 @@ Invoke-RelayCompiler @(
     (Join-Path $source 'VersionInfo.cs')
     (Join-Path $source 'UpdatePathSafety.cs')
     (Join-Path $source 'Updater.cs')
+    (Join-Path $source 'McpClientSetup.cs')
+    (Join-Path $source 'McpSetupWindow.cs')
     (Join-Path $source 'UpdateInstaller.cs')
     (Join-Path $source 'Desktop.cs')
     (Join-Path $source 'ProfileEditor.cs')

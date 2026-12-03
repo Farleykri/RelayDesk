@@ -8,7 +8,7 @@ RelayDesk keeps SSH terminals on your Windows PC and lets you choose which hosts
 2. Extract the ZIP into a folder you want to keep, then open **RelayDesk.exe**. Keep **RelayDesk.exe** and **RelayDesk-mcp.exe** together.
 3. Choose **+ New host**. Enter a name and hostname or IP address. Under **Credentials**, enter your SSH username and optional password, then choose **Save host**. A password is saved encrypted on this PC; entering one enables automatic sign-in, which you can uncheck.
 4. Select the host and choose **Open SSH**. For a new server, choose **Verify SSH identity**, compare the offered fingerprint with the server console or another trusted source, then paste that trusted fingerprint and enroll the matching key. The connection then continues. If needed, sign in using the masked password field.
-5. Open **Agent access → Copy MCP configuration**. Paste it into your AI client's local MCP server settings, following that client's instructions, then reload the connection. The paste location and accepted configuration format depend on the client.
+5. Open **Agent access → Connect Codex or Claude**, choose your client, and select **Connect**. Review and approve the settings change. Use **Test RelayDesk** to check the local helper, then reload your client's MCP connection or restart the client when convenient. Confirm that RelayDesk tools appear there.
 6. After signing in, choose **Share session** to let the assistant use this connection. For ongoing access, enable **Allow persistent local MCP access to this host** in **Edit host**. You can pause access or take control at any time.
 
 Keep RelayDesk running while your assistant uses a host. You can add more hosts and open them in tabs, split panes, or a watch grid.
@@ -54,7 +54,11 @@ The colored terminal supports cursor addressing, alternate screens, scrolling re
 
 ## AI client setup and tool reference
 
-Choose **Agent access → Copy MCP configuration** and paste it into your client's local MCP server settings. Use the client's instructions for its configuration format and reload the connection after changing it. For manual setup, the stdio server command is the absolute path to **RelayDesk-mcp.exe** in your extracted folder, with no arguments for the normal store.
+Open **Agent access → Connect Codex or Claude** for guided setup with **Codex** or **Claude Desktop**. **Check status** reads the selected client's saved registration. **Connect** or **Update connection** asks for your approval before saving, keeps a backup of an existing settings file, and preserves other settings and MCP entries. Host permissions and automatic password sign-in remain separate choices. Client setup is disabled for isolated `--data-dir` instances; configure clients from RelayDesk's normal workspace.
+
+**Test RelayDesk** initializes the bundled helper and lists its tools without sending SSH commands. A saved registration and a passing local test are separate from the client loading RelayDesk: reload the client's MCP connection or restart it when convenient, then confirm its RelayDesk tools appear. The wizard leaves that restart to you.
+
+For manual setup, expand **Advanced: manual setup** in the wizard and choose **Copy configuration snippet**. Merge the Codex TOML snippet into `config.toml`, or the Claude Desktop JSON snippet into `claude_desktop_config.json`, while keeping the other settings and MCP entries. **Advanced: manual MCP configuration** on the Agent access page remains available for other clients; follow their instructions for the accepted format and paste location. The stdio server command is the absolute path to **RelayDesk-mcp.exe** in your extracted folder, with no arguments for the normal store.
 
 MCP clients use different configuration formats; choose stdio transport and leave server arguments empty for the normal store. If you run the desktop with `--data-dir`, pass the same `--data-dir` and absolute path to the MCP helper. The MCP server exposes 17 tools. The RelayDesk desktop app must remain running for approved-host discovery and terminal access; there is no hosted relay or always-on cloud broker.
 

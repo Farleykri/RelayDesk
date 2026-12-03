@@ -216,6 +216,13 @@
       <ScrollViewer x:Name="AgentPage" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
         <StackPanel Margin="0,0,5,0">
           <TextBlock Text="Agent access" FontSize="30" FontWeight="SemiBold" Margin="0,0,0,16"/>
+          <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18" Margin="0,0,0,14">
+            <StackPanel>
+              <TextBlock Text="Connect your assistant" FontSize="20" FontWeight="SemiBold"/>
+              <TextBlock Style="{StaticResource MutedText}" Margin="0,5,0,12" Text="Choose Codex or Claude Desktop. RelayDesk can save the connection settings and test its local MCP server for you."/>
+              <Button x:Name="McpSetupButton" AutomationProperties.AutomationId="McpSetupButton" Content="Connect Codex or Claude" HorizontalAlignment="Left" Style="{StaticResource Primary}"/>
+            </StackPanel>
+          </Border>
           <Border Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="18">
             <StackPanel>
               <TextBlock Text="Local MCP" FontSize="18" FontWeight="SemiBold"/>
@@ -228,11 +235,14 @@
                 <Button x:Name="PauseAllMcpButton" AutomationProperties.AutomationId="PauseAllMcpButton" Content="Pause all MCP hosts" Margin="0,0,8,0"/>
                 <Button x:Name="ResumeAllMcpButton" AutomationProperties.AutomationId="ResumeAllMcpButton" Content="Resume enabled hosts"/>
               </WrapPanel>
-              <TextBlock Text="Add to a local MCP client" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,5"/>
-              <TextBlock Style="{StaticResource MutedText}" Margin="0,0,0,8" Text="Paste the configuration into a client that supports stdio MCP servers."/>
-              <TextBox x:Name="AgentConfig" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"/>
-              <Button x:Name="AgentConfigCopyButton" AutomationProperties.AutomationId="AgentConfigCopyButton" Margin="0,10,0,0"
-                      Content="Copy MCP configuration" HorizontalAlignment="Left" Style="{StaticResource Primary}"/>
+              <Expander x:Name="ManualMcpConfig" AutomationProperties.AutomationId="ManualMcpConfig" Header="Advanced: manual MCP configuration" Foreground="{StaticResource Text}">
+                <StackPanel Margin="0,8,0,0">
+                  <TextBlock Style="{StaticResource MutedText}" Margin="0,0,0,8" Text="Fallback for other clients that support stdio MCP. Codex and Claude Desktop can use the connection wizard above."/>
+                  <TextBox x:Name="AgentConfig" FontFamily="Consolas" FontSize="12" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True"/>
+                  <Button x:Name="AgentConfigCopyButton" AutomationProperties.AutomationId="AgentConfigCopyButton" Margin="0,10,0,0"
+                          Content="Copy MCP configuration" HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Expander>
             </StackPanel>
           </Border>
         </StackPanel>

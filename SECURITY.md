@@ -15,6 +15,12 @@ Use [GitHub private vulnerability reporting](https://github.com/Farleykri/RelayD
 - Recording is opt-in. Remote output may contain secrets. Audit records are readable local JSON after best-effort redaction; review exports before sharing them. Never commit application data or private keys, including encrypted vault records.
 - The local-model assistant accepts loopback endpoints only. Updates contact the fixed GitHub repository only after you request a check/download. Terminal output sent through MCP is subject to the MCP client's data handling.
 
+## Client connection setup
+
+The Codex/Claude Desktop wizard reads settings only when you request a check or connection. Saving a registration requires explicit confirmation. It changes only the RelayDesk entry, preserves other settings, keeps private backups, and refuses malformed or concurrently changed configuration. Codex registration uses the official native desktop CLI through a private staged configuration; unsupported installations retain manual setup as a fallback.
+
+Client settings and their backups can contain the client's own tokens. Keep those files private and out of this repository. The helper test performs MCP initialization and tool discovery against an isolated store; it does not open SSH or grant host access. Registration saved and helper healthy do not prove the client has loaded the connection: reload the client and confirm the tools appear.
+
 ## Updates
 
 Updates are optional. Download and install are separate actions; installation requires a default-No confirmation and closes active SSH sessions. The updater accepts stable releases from this repository, validates package and executable SHA256 hashes, rejects unexpected archive paths/files, and keeps rollback copies. It does not elevate privileges or modify hosts, passwords or history.

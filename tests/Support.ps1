@@ -1,4 +1,5 @@
 $script:RelayDeskTestDirectories = @{}
+$script:RelayDeskTestPathSafetyType = $null
 
 function New-RelayDeskTestDirectory {
     param([Parameter(Mandatory = $true)][ValidatePattern('\A[a-z0-9-]+\z')][string] $Name)
@@ -28,7 +29,12 @@ function Remove-RelayDeskTestDirectory {
     if ([IO.Directory]::Exists($directory)) {
         $item = Get-Item -LiteralPath $directory -Force
         if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'Refusing to remove a test directory that was replaced by a link.'
+            if ($null -eq $script:RelayDeskTestPathSafetyType) {
+                $types = Add-Type -Path (Join-Path $PSScriptRoot '..\src\UpdatePathSafety.cs') -PassThru
+                $script:RelayDeskTestPathSafetyType = $types | Where-Object FullName -EQ 'RelayDesk.UpdatePathSafety'
+            }
+            $method = $script:RelayDeskTestPathSafetyType.GetMethod('EnsureSafePath', [Reflection.BindingFlags]'Static,NonPublic,Public')
+            [void]$method.Invoke($null, [object[]]@([string]$directory))
         }
         Remove-Item -LiteralPath $directory -Recurse -Force
     }
