@@ -107,7 +107,25 @@ internal static class SetupFixture
         Check(specialPath.Manual("codex").StartsWith("[mcp_servers.relaydesk]\ncommand = \"", StringComparison.Ordinal), "Manual setup emitted executable shell syntax.");
         string manual = backend.Manual("claude");
         Check(manual.Contains("RelayDesk-mcp.exe") && !manual.Contains("TOKEN") && !manual.Contains("fixture-sensitive-value"), "Manual instructions exposed existing settings.");
-        Check(backend.TestConnection(CancellationToken.None) == 2, "The isolated MCP initialize/tools/list check failed.");
+        Encoding originalInputEncoding = Console.InputEncoding;
+        try
+        {
+            Console.InputEncoding = new UTF8Encoding(false);
+            Check(backend.TestConnection(CancellationToken.None) == 2, "The isolated MCP check failed with a UTF-8 writer without a preamble.");
+            Console.InputEncoding = Encoding.UTF8;
+            Check(backend.TestConnection(CancellationToken.None) == 2, "The isolated MCP check failed with the Framework UTF-8 preamble.");
+        }
+        finally { Console.InputEncoding = originalInputEncoding; }
+        using (var frames = new StringReader("\ufeff{}\n\ufeff{}\n"))
+        {
+            TextReader input = McpInput(frames);
+            Check(input.ReadLine() == "{}", "The peer did not tolerate exactly one initial stream preamble.");
+            string later = input.ReadLine();
+            Check(later[0] == '\ufeff', "The peer stripped a later frame's preamble.");
+            Reject(() => Json.Deserialize<Dictionary<string, object>>(later), "A later BOM was incorrectly accepted as a new stream preamble.");
+        }
+        using (var frames = new StringReader("\ufeff\ufeff{}\n"))
+            Check(McpInput(frames).ReadLine()[0] == '\ufeff', "The peer stripped more than one initial preamble.");
         Platform.DataDirectoryOverride = root;
         Reject(() => McpClientSetup.Configure("codex", true), "An isolated app instance could alter real client settings.");
         Platform.DataDirectoryOverride = null;
@@ -149,8 +167,10 @@ internal static class SetupFixture
     }
     private static int FakeMcp()
     {
+        Console.InputEncoding = new UTF8Encoding(false);
+        TextReader input = McpInput(Console.In);
         string line;
-        while ((line = Console.ReadLine()) != null)
+        while ((line = input.ReadLine()) != null)
         {
             var value = Json.Deserialize<Dictionary<string, object>>(line);
             if (!value.ContainsKey("id")) continue;
@@ -160,6 +180,11 @@ internal static class SetupFixture
             Console.WriteLine(Json.Serialize(new { jsonrpc = "2.0", id = value["id"], result = result }));
         }
         return 0;
+    }
+    private static TextReader McpInput(TextReader input)
+    {
+        if (input.Peek() == '\ufeff') input.Read();
+        return input;
     }
 }
 '@ | Set-Content -LiteralPath $source -Encoding UTF8
