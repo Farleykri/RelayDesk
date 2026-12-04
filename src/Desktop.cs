@@ -307,12 +307,12 @@ namespace RelayDesk
                 RefreshList(edited.Id);
                 footer.Text = edited.Name + " saved.";
             }
-            catch (Exception error) { ShowError(error); }
+            catch (Exception error) { if (CurrentAccess(access)) ShowError(error); }
             finally
             {
                 if (!saved)
                     try { editor.DiscardCreatedCredential(); }
-                    catch (Exception error) { ShowError(new IOException("The host was not saved. Its new encrypted credential was kept because RelayDesk could not safely remove it.", error)); }
+                    catch (Exception error) { if (CurrentAccess(access)) ShowError(new IOException("The host was not saved. Its new encrypted credential was kept because RelayDesk could not safely remove it.", error)); }
             }
         }
 
@@ -515,13 +515,17 @@ namespace RelayDesk
 
         private void RestoreWorkspace()
         {
+            string access = AppLock.CaptureAccess();
             foreach (string id in WorkspaceWindow.SavedHostIds)
             {
+                AppLock.EnsureAccess(access);
                 HostProfile host = profiles.FirstOrDefault(profile => profile.Id == id);
                 if (host == null || (workspace != null && workspace.OpenHostIds.Contains(id))) continue;
                 if (!String.IsNullOrWhiteSpace(host.PuttySession)) continue;
                 OpenProfile(host);
+                AppLock.EnsureAccess(access);
             }
+            AppLock.EnsureAccess(access);
             footer.Text = "Restored saved host tabs. Sign in and share each connection explicitly.";
         }
 
@@ -552,7 +556,7 @@ namespace RelayDesk
             string access = AppLock.CaptureAccess();
             HostProfile host = Selected;
             if (host == null) return;
-            new HostToolsWindow(Platform.CopyProfile(host), MergeImportedHosts, edited =>
+            new HostToolsWindow(Platform.CopyProfile(host), imported => { AppLock.EnsureAccess(access); MergeImportedHosts(imported); }, edited =>
             {
                 AppLock.EnsureAccess(access);
                 var next = Platform.LoadProfiles();
@@ -574,15 +578,17 @@ namespace RelayDesk
 
         private void Run(Action operation, string status)
         {
+            string access = null;
             try
             {
-                AppLock.EnsureAccess();
+                access = AppLock.CaptureAccess();
                 operation();
-                if (!AppLock.IsLocked && status != null) footer.Text = status;
+                AppLock.EnsureAccess(access);
+                if (status != null) footer.Text = status;
             }
             catch (Exception error)
             {
-                ShowError(error);
+                if (access != null && CurrentAccess(access)) ShowError(error);
             }
         }
 

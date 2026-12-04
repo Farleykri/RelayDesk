@@ -78,6 +78,14 @@ internal static class AppLockUiFixture
             Check(((TextBlock)Find(settings, "AppLockSettingsStatus")).Text.Contains("at least 12"), "Settings did not reject a short master password before writing.");
             settings.Close();
 
+            Window staleSettings = (Window)Activator.CreateInstance(assembly.GetType("RelayDesk.AppLockWindow", true), Flags & ~BindingFlags.Static, null, new object[] { main }, null);
+            ((CheckBox)Find(staleSettings, "AppLockEnabledCheck")).IsChecked = false;
+            Invoke(workbench, "Run", new Action(delegate { Invoke(security, "Lock"); Unlock(main, security); }), "stale-modal-result");
+            Check(!((TextBlock)main.FindName("Footer")).Text.Contains("stale-modal-result"), "An action that crossed a lock/unlock cycle displayed its stale result.");
+            ((PasswordBox)Find(staleSettings, "AppLockCurrentPasswordInput")).Password = Password;
+            ((System.Threading.Tasks.Task)Invoke(staleSettings, "SaveSettings")).Wait();
+            Check((bool)Invoke(security, "GetSettings").GetType().GetProperty("Enabled", Flags).GetValue(Invoke(security, "GetSettings"), null), "A settings callback from before locking changed the new session.");
+
             var childSecret = new PasswordBox { Password = "synthetic-child-secret" };
             var child = new Window { Owner = main, Title = "Synthetic sensitive window", Content = childSecret }; HideFixture(child); child.Show();
             Window workspace = (Window)Activator.CreateInstance(assembly.GetType("RelayDesk.WorkspaceWindow", true), Flags & ~BindingFlags.Static, null, new object[0], null);

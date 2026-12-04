@@ -367,6 +367,7 @@ namespace RelayDesk
     internal sealed class AppLockWindow : Window
     {
         private readonly AppLockSettings original;
+        private readonly string accessEpoch;
         private readonly CheckBox enabled;
         private readonly CheckBox hello;
         private readonly CheckBox disconnect;
@@ -379,11 +380,11 @@ namespace RelayDesk
         private readonly StackPanel fields;
         private bool helloAvailable;
         private bool busy;
-        private bool closed;
+        private volatile bool closed;
 
         internal AppLockWindow(Window owner)
         {
-            AppLock.EnsureAccess();
+            accessEpoch = AppLock.CaptureAccess();
             Owner = owner;
             original = AppLock.GetSettings();
             Title = "App lock"; Width = 610; Height = 690; MinWidth = 480; MinHeight = 490;
@@ -426,7 +427,7 @@ namespace RelayDesk
             {
                 try { helloAvailable = await WindowsHello.CheckAvailabilityAsync(); }
                 catch (Exception) { helloAvailable = false; }
-                if (!closed && !helloAvailable) status.Text = "Windows Hello is unavailable on this PC. Master-password unlocking is supported.";
+                if (!closed && CurrentWindowAccess() && !helloAvailable) status.Text = "Windows Hello is unavailable on this PC. Master-password unlocking is supported.";
             };
             Closed += delegate { closed = true; AppLockController.ClearPasswordFields(this); current.Clear(); };
             Refresh();
@@ -449,7 +450,7 @@ namespace RelayDesk
 
         private async Task SaveSettings()
         {
-            if (closed || busy || AppLock.IsLocked) return;
+            if (closed || busy || !CurrentWindowAccess()) return;
             bool selected = enabled.IsChecked == true;
             string previous = current.Password;
             string next = password.Password;
@@ -460,9 +461,6 @@ namespace RelayDesk
             bool disconnectOnLock = disconnect.IsChecked == true;
             int[] intervals = { 1, 5, 10, 15, 30, 60, 0 };
             int minutes = intervals[Math.Max(0, idle.SelectedIndex)];
-            string access;
-            try { access = AppLock.CaptureAccess(); }
-            catch (Exception) { return; }
             busy = true; save.IsEnabled = enabled.IsEnabled = false; Refresh();
             current.Clear(); password.Clear(); confirmation.Clear();
             try
@@ -470,24 +468,32 @@ namespace RelayDesk
                 if (selected && allowHello && !original.HelloEnabled)
                 {
                     status.Text = "Confirm Windows Hello to enable it.";
-                    if (!helloAvailable || !await WindowsHello.VerifyAsync(new WindowInteropHelper(this).Handle)) { status.Text = "Windows Hello was not confirmed. Your settings were not changed."; return; }
+                    if (!helloAvailable || !await WindowsHello.VerifyAsync(new WindowInteropHelper(this).Handle)) { if (!closed && CurrentWindowAccess()) status.Text = "Windows Hello was not confirmed. Your settings were not changed."; return; }
                 }
                 if (closed) return;
-                AppLock.EnsureAccess(access);
+                AppLock.EnsureAccess(accessEpoch);
                 status.Text = "Saving app lock settings…";
                 await Task.Run(delegate
                 {
+                    if (closed) return;
+                    AppLock.EnsureAccess(accessEpoch);
                     if (selected) AppLock.Configure(previous, next, allowHello, minutes, disconnectOnLock);
                     else if (original.Enabled) AppLock.Disable(previous);
                 });
                 if (!closed) { DialogResult = true; }
             }
-            catch (Exception error) { if (!closed && !AppLock.IsLocked) status.Text = error.Message; }
+            catch (Exception error) { if (!closed && CurrentWindowAccess()) status.Text = error.Message; }
             finally
             {
                 previous = next = repeated = null;
                 if (!closed) { busy = false; save.IsEnabled = enabled.IsEnabled = true; Refresh(); }
             }
+        }
+
+        private bool CurrentWindowAccess()
+        {
+            try { AppLock.EnsureAccess(accessEpoch); return true; }
+            catch (InvalidOperationException) { return false; }
         }
     }
 }

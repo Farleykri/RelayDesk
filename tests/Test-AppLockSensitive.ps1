@@ -25,6 +25,17 @@ internal static class AppLockSensitiveFixture
         Assert(refused, message);
     }
     private static MemoryStream VersionReply() { return new MemoryStream(new byte[] { 0, 0, 0, 5, 2, 0, 0, 0, 3 }); }
+    private static void Call(object target, string method)
+    {
+        try { target.GetType().GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(target, null); }
+        catch (System.Reflection.TargetInvocationException error) { throw error.InnerException; }
+    }
+    private static System.Windows.Controls.Button AddProbe(HostToolsWindow tools, Action action)
+    {
+        var panel = new System.Windows.Controls.StackPanel();
+        tools.GetType().GetMethod("AddAction", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(tools, new object[] { panel, "fixture", action });
+        return (System.Windows.Controls.Button)panel.Children[0];
+    }
 
     [STAThread]
     public static int Main(string[] args)
@@ -42,6 +53,10 @@ internal static class AppLockSensitiveFixture
             CredentialVault.Unlock(credential);
             AppLock.Configure(null, Master, false, 0, false);
             string oldEpoch = AppLock.CaptureAccess();
+            var oldFiles = new FileBrowserWindow(profile);
+            var oldTools = new HostToolsWindow(profile);
+            int staleActions = 0;
+            var staleButton = AddProbe(oldTools, () => staleActions++);
             using (var desktopRequests = new MemoryStream())
             using (var agentRequests = new MemoryStream())
             using (var desktop = new DesktopSftpClient(VersionReply(), desktopRequests))
@@ -88,6 +103,17 @@ internal static class AppLockSensitiveFixture
                 Denied(() => AppLock.EnsureAccess(oldEpoch), "Old permission epoch survived unlock.");
                 Denied(() => desktop.List("/"), "Old desktop SFTP connection revived after unlock.");
                 Denied(() => agent.ReadFile("/fixture"), "Old agent SFTP connection revived after unlock.");
+                Denied(() => Call(oldFiles, "EnsureWindowAccess"), "Old file-window callback revived after unlock.");
+                staleButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(staleActions == 0, "Old host-tools action revived after unlock.");
+                Denied(() => new DesktopSftpClient(new HostProfile { Name = "invalid fixture", Address = "invalid target" }, oldEpoch), "Stale file callback reached connection validation or startup.");
+                oldFiles.Close(); oldTools.Close();
+                var closedFiles = new FileBrowserWindow(profile); closedFiles.Close();
+                Denied(() => Call(closedFiles, "EnsureWindowAccess"), "Closed file-window callback remained usable.");
+                var closedTools = new HostToolsWindow(profile);
+                var closedButton = AddProbe(closedTools, () => staleActions++); closedTools.Close();
+                closedButton.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                Assert(staleActions == 0, "Closed host-tools action remained usable.");
                 Assert(desktopRequests.Length == desktopLength && agentRequests.Length == agentLength, "Stale file connection wrote protocol bytes after unlock.");
                 Assert(CredentialVault.TryGetForAutomaticSignIn(credential, out value) && value == "fixture ssh password only", "Stored automatic sign-in was damaged by locking.");
             }

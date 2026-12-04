@@ -233,6 +233,8 @@ namespace RelayDesk
 
     internal sealed class HostToolsWindow : Window
     {
+        private readonly string accessEpoch = AppLock.CaptureAccess();
+        private bool closed;
         private readonly HostProfile profile;
         private readonly Action<List<HostProfile>> importHosts;
         private readonly Action<HostProfile> saveProfile;
@@ -245,6 +247,7 @@ namespace RelayDesk
         internal HostToolsWindow(HostProfile profile, Action<List<HostProfile>> importHosts = null, Action<HostProfile> saveProfile = null)
         {
             AppLock.EnsureAccess();
+            Closed += delegate { closed = true; };
             this.profile = Platform.CopyProfile(profile);
             this.importHosts = importHosts;
             this.saveProfile = saveProfile;
@@ -367,12 +370,13 @@ namespace RelayDesk
         private void ChooseKey()
         {
             var picker = new OpenFileDialog { Title = "Choose an encrypted OpenSSH private key", CheckFileExists = true };
-            if (picker.ShowDialog(this) == true) { ValidateEncryptedKey(picker.FileName); keyPath.Text = picker.FileName; ShowFingerprint(); }
+            if (picker.ShowDialog(this) == true) { EnsureWindowAccess(); ValidateEncryptedKey(picker.FileName); keyPath.Text = picker.FileName; ShowFingerprint(); }
         }
         private void GenerateKey()
         {
             var picker = new SaveFileDialog { Title = "Create an encrypted Ed25519 key", FileName = "id_ed25519_relaydesk", OverwritePrompt = true };
             if (picker.ShowDialog(this) != true) return;
+            EnsureWindowAccess();
             if (File.Exists(picker.FileName) || File.Exists(picker.FileName + ".pub")) throw new InvalidOperationException("Choose a new key path; existing keys are never replaced here.");
             keyPath.Text = picker.FileName;
             StartInteractive("ssh-keygen.exe", new[] { "-t", "ed25519", "-f", picker.FileName, "-C", "RelayDesk " + profile.Name });
@@ -396,6 +400,7 @@ namespace RelayDesk
             if (importHosts == null) throw new InvalidOperationException("The host workspace did not enable imports for this window.");
             var picker = new OpenFileDialog { Title = "Import local OpenSSH configuration", CheckFileExists = true, FileName = "config" };
             if (picker.ShowDialog(this) != true) return;
+            EnsureWindowAccess();
             List<HostProfile> values = Platform.ImportSshConfig(picker.FileName);
             if (values.Count == 0) throw new InvalidOperationException("This configuration has no supported literal Host entries.");
             if (!Confirm("Add " + values.Count + " local host profiles?\n\n" + String.Join("\n", values.Select(value => value.Name)))) return;
@@ -426,16 +431,23 @@ namespace RelayDesk
             if (text.Contains("-----BEGIN ENCRYPTED PRIVATE KEY-----") || text.Contains("Proc-Type: 4,ENCRYPTED")) return;
             throw new ArgumentException("Choose a passphrase-protected OpenSSH or PEM private key.");
         }
-        private static string RunSshTool(string executable, IEnumerable<string> arguments)
+        private string RunSshTool(string executable, IEnumerable<string> arguments)
         {
-            string access = AppLock.CaptureAccess();
+            EnsureWindowAccess();
+            string access = accessEpoch;
             var start = new ProcessStartInfo(Platform.RequireOpenSsh(executable), String.Join(" ", arguments.Select(Platform.QuoteArgument))) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             using (Process process = Process.Start(start))
             {
                 process.StandardInput.Close();
                 Task<string> output = process.StandardOutput.ReadToEndAsync();
                 Task<string> error = process.StandardError.ReadToEndAsync();
-                if (!process.WaitForExit(5000)) { process.Kill(); throw new TimeoutException("OpenSSH did not finish. Use the interactive key command when a passphrase is required."); }
+                var wait = Stopwatch.StartNew();
+                while (!process.WaitForExit(50))
+                {
+                    try { EnsureWindowAccess(); }
+                    catch (InvalidOperationException) { if (!process.HasExited) process.Kill(); throw; }
+                    if (wait.ElapsedMilliseconds >= 5000) { process.Kill(); throw new TimeoutException("OpenSSH did not finish. Use the interactive key command when a passphrase is required."); }
+                }
                 Task.WaitAll(output, error);
                 AppLock.EnsureAccess(access);
                 string text = output.Result + error.Result;
@@ -443,19 +455,30 @@ namespace RelayDesk
                 return text.Trim();
             }
         }
-        private static void StartInteractive(string executable, IEnumerable<string> arguments)
+        private void StartInteractive(string executable, IEnumerable<string> arguments)
         {
-            AppLock.EnsureAccess();
+            EnsureWindowAccess();
             var start = new ProcessStartInfo(Platform.RequireOpenSsh(executable), String.Join(" ", arguments.Select(Platform.QuoteArgument))) { UseShellExecute = false, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
             using (Process process = Process.Start(start)) { if (process == null) throw new InvalidOperationException("OpenSSH could not start."); }
         }
-        private bool Confirm(string text) { return MessageBox.Show(this, text, "RelayDesk", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes; }
+        private void EnsureWindowAccess()
+        {
+            if (closed) throw new InvalidOperationException("This tool window is closed. Open it again from RelayDesk.");
+            AppLock.EnsureAccess(accessEpoch);
+        }
+        private bool Confirm(string text)
+        {
+            EnsureWindowAccess();
+            bool accepted = MessageBox.Show(this, text, "RelayDesk", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+            EnsureWindowAccess();
+            return accepted;
+        }
         private static StackPanel Panel() { return new StackPanel { Margin = new Thickness(14) }; }
         private static WrapPanel Actions(Panel panel) { var value = new WrapPanel { Margin = new Thickness(0, 8, 0, 8) }; panel.Children.Add(value); return value; }
         private void AddAction(Panel panel, string label, Action action)
         {
             var button = ProfileEditor.Button(label, false); button.Margin = new Thickness(0, 0, 6, 6); panel.Children.Add(button);
-            button.Click += delegate { try { AppLock.EnsureAccess(); action(); } catch (Exception error) { status.Text = error.Message; } };
+            button.Click += delegate { try { EnsureWindowAccess(); action(); } catch (Exception error) { status.Text = error.Message; } };
         }
         private static void AddTab(TabControl tabs, string title, Panel panel) { tabs.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } }); }
         private static TextBox Input(Panel panel, string label, string value)

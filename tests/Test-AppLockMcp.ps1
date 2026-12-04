@@ -23,7 +23,12 @@ function Start-TestProcess([string]$File, [string]$Arguments) {
     $start.RedirectStandardError = $true
     $start.StandardOutputEncoding = New-Object Text.UTF8Encoding $false
     $start.StandardErrorEncoding = New-Object Text.UTF8Encoding $false
-    $child = [Diagnostics.Process]::Start($start)
+    $originalEncoding = [Console]::InputEncoding
+    try {
+        [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+        $child = [Diagnostics.Process]::Start($start)
+    }
+    finally { [Console]::InputEncoding = $originalEncoding }
     $child.StandardInput.AutoFlush = $true
     $children.Add($child)
     return $child

@@ -18,6 +18,7 @@ namespace RelayDesk
 {
     internal sealed class FileBrowserWindow : Window
     {
+        private readonly string accessEpoch = AppLock.CaptureAccess();
         private readonly HostProfile profile;
         private readonly TextBox directory;
         private readonly ListBox files;
@@ -80,17 +81,18 @@ namespace RelayDesk
         }
         private async void Run(Func<DesktopSftpClient, Action> work)
         {
-            if (busy) return;
+            if (busy || closed) return;
             string access;
-            try { access = AppLock.CaptureAccess(); }
+            try { EnsureWindowAccess(); access = accessEpoch; }
             catch (InvalidOperationException error) { status.Text = error.Message; return; }
             busy = true; lock (clientLock) cancelRequested = false; foreach (Button button in operations) button.IsEnabled = false; status.Text = "Connecting and transferring. Cancel transfer stops this file connection.";
             try
             {
                 Action update = await Task.Run(delegate
                 {
+                    if (closed) throw new OperationCanceledException("The file window was closed.");
                     AppLock.EnsureAccess(access);
-                    using (var client = new DesktopSftpClient(profile))
+                    using (var client = new DesktopSftpClient(profile, access))
                     {
                         lock (clientLock) { if (closed || cancelRequested) throw new OperationCanceledException("The file operation was canceled."); activeClient = client; }
                         try { AppLock.EnsureAccess(access); Action result = work(client); AppLock.EnsureAccess(access); return result; }
@@ -118,8 +120,10 @@ namespace RelayDesk
         {
             try
             {
+                EnsureWindowAccess();
                 RemoteFileEntry selected = SelectedFile();
                 if (loadedPath != null && editor.Text != originalText && MessageBox.Show(this, "Discard the unsaved editor changes?", "Open file", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                EnsureWindowAccess();
                 Run(client => { byte[] bytes = client.ReadBytes(selected.Path, 4194304); string text = DesktopSftpClient.DecodeText(bytes); string hash = DesktopSftpClient.Hash(bytes); return delegate { loadedPath = selected.Path; originalText = text; originalHash = hash; editor.Text = text; editorPath.Text = loadedPath; status.Text = "Loaded " + bytes.Length + " UTF-8 bytes. Save reviews a diff and makes an encrypted local backup."; }; });
             }
             catch (Exception error) { status.Text = error.Message; }
@@ -128,9 +132,11 @@ namespace RelayDesk
         {
             try
             {
+                EnsureWindowAccess();
                 RemoteFileEntry selected = SelectedFile();
                 var picker = new SaveFileDialog { Title = "Download " + selected.Name, FileName = selected.Name, OverwritePrompt = true };
                 if (picker.ShowDialog(this) != true) return;
+                EnsureWindowAccess();
                 string destination = picker.FileName;
                 Run(client => { long count = client.Download(selected.Path, destination); string auditError; LocalHistory.TryRecord(profile.Id, profile.Name, "", "user", "file-download", selected.Path, "completed", out auditError); return delegate { status.Text = "Downloaded " + count + " bytes to " + destination + "." + AuditWarning(auditError); }; });
             }
@@ -140,13 +146,17 @@ namespace RelayDesk
         {
             try
             {
+                EnsureWindowAccess();
                 var picker = new OpenFileDialog { Title = "Choose a file to upload", CheckFileExists = true };
                 if (picker.ShowDialog(this) != true) return;
+                EnsureWindowAccess();
                 string source = picker.FileName;
                 string destination = AskPath(this, "Upload destination", DesktopSftpClient.CombinePath(directory.Text, System.IO.Path.GetFileName(source)));
                 if (destination == null) return;
+                EnsureWindowAccess();
                 DesktopSftpClient.ValidatePath(destination, false);
                 if (MessageBox.Show(this, "Upload " + source + " to " + profile.Name + ":" + destination + "? An existing regular file at that path will be replaced atomically.", "Upload file", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                EnsureWindowAccess();
                 Run(client => { long count = client.Upload(source, destination, null); string auditError; LocalHistory.TryRecord(profile.Id, profile.Name, "", "user", "file-upload", destination, "completed", out auditError); return delegate { status.Text = "Uploaded " + count + " bytes to " + destination + ". Refresh the directory to update its listing." + AuditWarning(auditError); }; });
             }
             catch (Exception error) { status.Text = error.Message; }
@@ -155,12 +165,14 @@ namespace RelayDesk
         {
             try
             {
+                EnsureWindowAccess();
                 if (loadedPath == null) throw new InvalidOperationException("Open a file first.");
                 string replacement = editor.Text;
                 if (replacement == originalText) { status.Text = "No editor changes to save."; return; }
                 byte[] contents = new UTF8Encoding(false, true).GetBytes(replacement);
                 if (contents.Length > 4194304) throw new InvalidOperationException("The text editor saves up to 4 MiB. Use Upload for larger files.");
                 if (!Review(this, "Review " + loadedPath, LocalHistory.TextDiff(originalText, replacement))) return;
+                EnsureWindowAccess();
                 string path = loadedPath, expectedHash = originalHash, before = originalText;
                 Run(client =>
                 {
@@ -176,6 +188,12 @@ namespace RelayDesk
             catch (Exception error) { status.Text = error.Message; }
         }
         private static string AuditWarning(string error) { return String.IsNullOrEmpty(error) ? "" : " Audit warning: " + error; }
+        private void EnsureWindowAccess()
+        {
+            if (closed) throw new InvalidOperationException("This file window is closed. Open it again from RelayDesk.");
+            AppLock.EnsureAccess(accessEpoch);
+        }
+
         internal static bool Review(Window owner, string title, string text)
         {
             var dialog = new Window { Owner = owner, Title = title, Width = 850, Height = 600, WindowStartupLocation = WindowStartupLocation.CenterOwner };
@@ -211,7 +229,7 @@ namespace RelayDesk
         private readonly Process process;
         private readonly Stream input;
         private readonly Stream output;
-        private readonly string accessEpoch = AppLock.CaptureAccess();
+        private readonly string accessEpoch;
         private readonly Timer expiry;
         private readonly HashSet<string> extensions = new HashSet<string>(StringComparer.Ordinal);
         private uint nextId;
@@ -219,12 +237,18 @@ namespace RelayDesk
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         internal DesktopSftpClient(HostProfile profile)
+            : this(profile, AppLock.CaptureAccess()) { }
+
+        internal DesktopSftpClient(HostProfile profile, string access)
         {
+            accessEpoch = access;
+            AppLock.EnsureAccess(accessEpoch);
             if (profile == null || !String.IsNullOrEmpty(profile.PuttySession)) throw new InvalidOperationException("The integrated file browser requires a direct OpenSSH host. Open interactive SFTP for a PuTTY profile.");
             var arguments = new List<string> { "-F", "none", "-T", "-s", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes", "-oUpdateHostKeys=no", "-oForwardAgent=no", "-oClearAllForwardings=yes", "-oConnectTimeout=8", "-oConnectionAttempts=1", "-oPasswordAuthentication=no", "-oKbdInteractiveAuthentication=no", "-oPreferredAuthentications=publickey", "-oLogLevel=ERROR" };
             arguments.AddRange(Platform.InteractiveOpenSshArguments(profile, false)); arguments.Add("sftp");
             var start = new ProcessStartInfo(Platform.RequireOpenSsh("ssh.exe"), String.Join(" ", arguments.Select(Platform.QuoteArgument)))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            AppLock.EnsureAccess(accessEpoch);
             process = Process.Start(start);
             if (process == null) throw new IOException("Windows OpenSSH did not start.");
             input = process.StandardInput.BaseStream; output = process.StandardOutput.BaseStream;
@@ -244,6 +268,7 @@ namespace RelayDesk
 
         internal DesktopSftpClient(Stream response, Stream requests)
         {
+            accessEpoch = AppLock.CaptureAccess();
             output = response; input = requests;
             Send(1, null, writer => WriteUInt(writer, 3));
             using (var reader = ReadPacket())
