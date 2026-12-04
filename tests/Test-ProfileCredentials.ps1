@@ -8,7 +8,8 @@ $testRoot = New-RelayDeskTestDirectory 'profile-credentials'
 $desktop = Get-Content -LiteralPath (Join-Path $project 'src\Desktop.cs') -Raw
 $edit = [regex]::Match($desktop, '(?ms)^        private void Edit\(HostProfile existing\).*?(?=^        private void Remove\()').Value
 $save = [regex]::Match($desktop, '(?ms)^        private bool Save\(List<HostProfile> next\).*?(?=^        private async Task CheckPort\()').Value
-if (-not $edit -or -not $save) { throw 'The desktop credential commit methods were not found.' }
+$access = [regex]::Match($desktop, '(?ms)^        private static bool CurrentAccess\(string access\).*?(?=^        private void ClearLockedHosts\()').Value
+if (-not $edit -or -not $save -or -not $access) { throw 'The desktop credential commit methods were not found.' }
 $source = Join-Path $testRoot 'ProfileCredentialsFixture.cs'
 $binary = Join-Path $testRoot 'ProfileCredentialsFixture.exe'
 $fixture = @'
@@ -253,7 +254,7 @@ internal static class ProfileCredentialsFixture
     }
 }
 '@
-$fixture.Replace('__DESKTOP_METHODS__', $edit + [Environment]::NewLine + $save) | Set-Content -LiteralPath $source -Encoding UTF8
+$fixture.Replace('__DESKTOP_METHODS__', $edit + [Environment]::NewLine + $save + [Environment]::NewLine + $access) | Set-Content -LiteralPath $source -Encoding UTF8
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
 & (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ `
