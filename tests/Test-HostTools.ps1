@@ -173,7 +173,7 @@ $wpf = Join-Path $framework 'WPF'
 & (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ `
     /reference:System.Web.Extensions.dll /reference:System.Security.dll `
     "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$framework\System.Xaml.dll" `
-    "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\LocalPreferences.cs') (Join-Path $project 'src\ProfileEditor.cs') (Join-Path $project 'src\HostTools.cs') (Join-Path $project 'src\HostKeyTrust.cs') $source
+    "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\LocalPreferences.cs') (Join-Path $project 'src\ProfileEditor.cs') (Join-Path $project 'src\HostTools.cs') (Join-Path $project 'src\HostKeyTrust.cs') $source
 if ($LASTEXITCODE -ne 0) { throw 'Host tools fixture compilation failed.' }
 & $binary $testRoot
 if ($LASTEXITCODE -ne 0) { throw 'Host tools checks failed.' }

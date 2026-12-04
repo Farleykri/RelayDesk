@@ -12,10 +12,10 @@ $tests = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'Test-*.ps1' -File |
 foreach ($test in $tests) {
     if ($test.Name -eq 'Test-Desktop.ps1' -and -not $Interactive) { continue }
     $arguments = @('-NoProfile', '-File', $test.FullName)
-    if ($test.Name -in 'Test-Mcp.ps1', 'Test-LiveSsh.ps1') {
+    if ($test.Name -in 'Test-Mcp.ps1', 'Test-LiveSsh.ps1', 'Test-AppLockMcp.ps1') {
         $arguments += @('-Executable', (Join-Path $BuildDirectory 'RelayDesk-mcp.exe'))
     }
-    elseif ($test.Name -in 'Test-Desktop.ps1', 'Test-FeatureWindows.ps1', 'Test-SessionControls.ps1') {
+    elseif ($test.Name -in 'Test-Desktop.ps1', 'Test-FeatureWindows.ps1', 'Test-SessionControls.ps1', 'Test-AppLockUi.ps1') {
         $arguments += @('-Executable', (Join-Path $BuildDirectory 'RelayDesk.exe'))
     }
     Write-Output ('Running ' + $test.Name)

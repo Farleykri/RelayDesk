@@ -32,6 +32,7 @@ namespace RelayDesk
         internal static IDisposable Share(string hostName, string target, Func<string, string> execute, Func<string> continueOutput,
             Func<string, Dictionary<string, object>, Dictionary<string, object>> control = null)
         {
+            AppLock.EnsureAccess();
             if (execute == null)
                 throw new ArgumentNullException("execute");
             if (continueOutput == null)
@@ -100,6 +101,11 @@ namespace RelayDesk
             return SendRequest(operation, null, null, arguments);
         }
 
+        internal static Dictionary<string, object> RequestAppLockStatus()
+        {
+            return SendRequest("app-lock-status", null, null, null);
+        }
+
         private static Dictionary<string, object> SendRequest(string operation, string sessionId, string command, Dictionary<string, object> arguments)
         {
             using (var client = new NamedPipeClientStream(".", PipeName(),
@@ -108,10 +114,18 @@ namespace RelayDesk
             {
                 try
                 {
-                    client.Connect(ConnectTimeout);
+                    client.Connect(operation == "app-lock-status" ? 50 : ConnectTimeout);
                 }
-                catch (TimeoutException)
+                catch (Exception connectionError)
                 {
+                    if (operation == "app-lock-status" && (connectionError is TimeoutException || connectionError is IOException || connectionError is UnauthorizedAccessException))
+                    {
+                        bool available = WaitNamedPipe(@"\\.\pipe\" + PipeName(), 1);
+                        int pipeError = Marshal.GetLastWin32Error();
+                        if (!available && (pipeError == 2 || pipeError == 3)) throw;
+                        throw new InvalidOperationException("RelayDesk app-lock status could not be verified.");
+                    }
+                    if (!(connectionError is TimeoutException)) throw;
                     if (operation == "list")
                         return SessionList(null);
                     if (SessionProtocol.IsHostOperation(operation))
@@ -119,8 +133,18 @@ namespace RelayDesk
                     throw new InvalidOperationException("The SSH session is no longer shared or is busy. Check RelayDesk before trying again.");
                 }
 
-                WriteFrame(client, new { operation, sessionId, command, arguments }, MaxRequest);
-                var reply = ReadFrame(client, MaxResponse, operation == "list" || operation == "hosts" ? IoTimeout : CommandTimeout);
+                Dictionary<string, object> reply;
+                try
+                {
+                    WriteFrame(client, new { operation, sessionId, command, arguments }, MaxRequest);
+                    reply = ReadFrame(client, MaxResponse, operation == "list" || operation == "hosts" || operation == "app-lock-status" ? IoTimeout : CommandTimeout);
+                }
+                catch (Exception transportError)
+                {
+                    if (operation == "app-lock-status" && (transportError is IOException || transportError is TimeoutException))
+                        throw new InvalidOperationException("RelayDesk app-lock status could not be verified.");
+                    throw;
+                }
                 try
                 {
                     AwaitWrite(client, new[] { ResponseReceived });
@@ -165,22 +189,28 @@ namespace RelayDesk
 
             internal string Execute(string operation, string command)
             {
+                string access = AppLock.CaptureAccess();
                 if (Interlocked.CompareExchange(ref Busy, 1, 0) != 0)
                     throw new InvalidOperationException("This SSH session already has a command in progress.");
                 try
                 {
                     if (Stopped)
                         throw new InvalidOperationException("This SSH session is no longer shared. List the active sessions again.");
-                    return operation == "continue" ? continueOutput() : execute(command);
+                    string result = operation == "continue" ? continueOutput() : execute(command);
+                    AppLock.EnsureAccess(access);
+                    return result;
                 }
                 finally { Interlocked.Exchange(ref Busy, 0); }
             }
 
             internal Dictionary<string, object> Control(string operation, Dictionary<string, object> arguments)
             {
+                string access = AppLock.CaptureAccess();
                 if (Stopped) throw new InvalidOperationException("This SSH session is no longer shared.");
                 if (control == null) throw new InvalidOperationException("This RelayDesk session does not support interactive controls. Reopen it in the updated app.");
-                return control(operation, arguments);
+                Dictionary<string, object> result = control(operation, arguments);
+                AppLock.EnsureAccess(access);
+                return result;
             }
 
             public void Dispose()
@@ -212,8 +242,10 @@ namespace RelayDesk
 
             internal Dictionary<string, object> Call(string operation, string hostId)
             {
+                string access = AppLock.CaptureAccess();
                 if (stopped) throw new InvalidOperationException("Open RelayDesk desktop to use approved hosts.");
                 Dictionary<string, object> result = operation == "hosts" ? list() : open(hostId);
+                AppLock.EnsureAccess(access);
                 if (stopped) throw new InvalidOperationException("RelayDesk approved-host access was revoked.");
                 if (operation != "hosts") return HostRecord(result, hostId);
                 object records;
@@ -332,6 +364,13 @@ namespace RelayDesk
                 {
                     object value;
                     var arguments = request.TryGetValue("arguments", out value) ? value as Dictionary<string, object> : null;
+                    if (operation == "app-lock-status")
+                    {
+                        if (sessionId != null || command != null || value != null)
+                            throw new InvalidOperationException("App-lock status accepts no arguments.");
+                        return AppLock.GetLocalStatus();
+                    }
+                    string access = AppLock.CaptureAccess();
                     if (SessionProtocol.IsHostOperation(operation))
                     {
                         if (sessionId != null || command != null || (value != null && arguments == null))
@@ -343,7 +382,9 @@ namespace RelayDesk
                             provider = stopped ? null : Hosts;
                             if (provider == null) throw new InvalidOperationException("Open RelayDesk desktop to use approved hosts.");
                         }
-                        return provider.Call(operation, hostId);
+                        Dictionary<string, object> result = provider.Call(operation, hostId);
+                        AppLock.EnsureAccess(access);
+                        return result;
                     }
                     bool interactive = SessionProtocol.IsOperation(operation);
                     if (interactive) SessionProtocol.Validate(operation, sessionId, arguments);
@@ -357,13 +398,16 @@ namespace RelayDesk
                             if (!stopped)
                                 foreach (SharedSession shared in Sessions.Values)
                                     sessions.Add(shared.Descriptor);
+                            AppLock.EnsureAccess(access);
                             return SessionList(sessions.ToArray());
                         }
                         if (stopped || !Sessions.TryGetValue(sessionId, out session))
                             throw new InvalidOperationException("This SSH session is no longer shared. List the active sessions again.");
                     }
-                    return interactive ? session.Control(operation, arguments ?? new Dictionary<string, object>())
+                    Dictionary<string, object> reply = interactive ? session.Control(operation, arguments ?? new Dictionary<string, object>())
                         : new Dictionary<string, object> { { "output", session.Execute(operation, command) ?? "" } };
+                    AppLock.EnsureAccess(access);
+                    return reply;
                 }
                 catch (InvalidOperationException error) { return Failure(error.Message); }
                 catch (TimeoutException error) { return Failure(error.Message); }
@@ -567,6 +611,10 @@ namespace RelayDesk
         [DllImport("kernel32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool CancelIoEx(SafePipeHandle handle, IntPtr overlapped);
+
+        [DllImport("kernel32.dll", EntryPoint = "WaitNamedPipeW", CharSet = CharSet.Unicode, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool WaitNamedPipe(string name, uint timeout);
 
         [DllImport("advapi32.dll", SetLastError = true)]
         [return: MarshalAs(UnmanagedType.Bool)]

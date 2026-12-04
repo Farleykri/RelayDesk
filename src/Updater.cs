@@ -140,6 +140,8 @@ namespace RelayDesk
 
         internal static async Task LaunchInstaller(PreparedUpdate prepared, CancellationToken cancellation)
         {
+            string access = AppLock.CaptureAccess();
+            cancellation.ThrowIfCancellationRequested();
             string install = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
             EnsureNoLinks(install);
             string desktop = Path.Combine(install, "RelayDesk.exe");
@@ -171,6 +173,8 @@ namespace RelayDesk
                 string request = Path.Combine(prepared.Directory, "request.json");
                 File.WriteAllText(request, new JavaScriptSerializer().Serialize(plan), new UTF8Encoding(false));
                 var start = new ProcessStartInfo(helper, "--apply-update " + Platform.QuoteArgument(request)) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = prepared.Directory };
+                AppLock.EnsureAccess(access);
+                cancellation.ThrowIfCancellationRequested();
                 using (Process worker = Process.Start(start))
                 {
                     try
@@ -178,6 +182,7 @@ namespace RelayDesk
                         DateTime deadline = DateTime.UtcNow.AddSeconds(8);
                         while (DateTime.UtcNow < deadline)
                         {
+                            AppLock.EnsureAccess(access);
                             cancellation.ThrowIfCancellationRequested();
                             string readyPath = Path.Combine(prepared.Directory, "ready.json");
                             if (File.Exists(readyPath))
@@ -323,7 +328,7 @@ namespace RelayDesk
                 catch (Exception) { if (!closed) { status.Text = "The installer could not safely start. RelayDesk remains open. Nothing was installed."; check.IsEnabled = true; } }
                 finally { installing = false; }
             };
-            Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) { if (installing && !shutdownCommitted) args.Cancel = true; };
+            Closing += delegate(object sender, System.ComponentModel.CancelEventArgs args) { if (installing && !shutdownCommitted && !AppLock.IsLocked) args.Cancel = true; };
             Closed += delegate { closed = true; cancellation.Cancel(); };
             if (!String.IsNullOrEmpty(Platform.DataDirectoryOverride))
             {

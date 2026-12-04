@@ -65,6 +65,7 @@ namespace RelayDesk
 
         internal static List<HostKeyCandidate> Scan(HostProfile profile, CancellationToken cancellation)
         {
+            string access = AppLock.CaptureAccess();
             cancellation.ThrowIfCancellationRequested();
             string address = Platform.GetAddress(profile);
             ValidateDirect(profile);
@@ -79,11 +80,13 @@ namespace RelayDesk
             var failures = new List<string>();
             foreach (string scanner in scanners)
             {
+                AppLock.EnsureAccess(access);
                 cancellation.ThrowIfCancellationRequested();
                 try
                 {
                     ToolReply reply = RunTool(scanner, new[] { "-T", "5", "-p", profile.Port.ToString(CultureInfo.InvariantCulture), "-t", "ed25519,ecdsa,rsa", address }, 9000, cancellation);
                     cancellation.ThrowIfCancellationRequested();
+                    AppLock.EnsureAccess(access);
                     List<HostKeyCandidate> candidates = ParseScan(profile, reply.Output);
                     if (candidates.Count > 0) return candidates;
                     string reason = reply.Error.IndexOf("unsupported KEX", StringComparison.OrdinalIgnoreCase) >= 0
@@ -178,6 +181,7 @@ namespace RelayDesk
 
         internal static HostKeyInspection InspectExisting(HostProfile profile, string knownHostsPath = null)
         {
+            AppLock.EnsureAccess();
             string host = HostToken(profile);
             string path = KnownHostsPath(knownHostsPath);
             var result = new HostKeyInspection { HostToken = host, KnownHostsPath = path, Exists = File.Exists(path), Lines = new List<string>() };
@@ -203,6 +207,7 @@ namespace RelayDesk
 
         internal static bool Trust(HostProfile profile, HostKeyCandidate candidate, string expectedFingerprint, string knownHostsPath = null)
         {
+            string access = AppLock.CaptureAccess();
             if (candidate == null) throw new ArgumentException("Select a scanned host key.");
             string host = HostToken(profile);
             HostKeyCandidate verified = ParseKey(host, candidate.Algorithm, candidate.PublicKey);
@@ -252,6 +257,7 @@ namespace RelayDesk
                             }
                             if (File.Exists(path) != existed || (existed && !SameBytes(previous, ReadKnownHostsPath(path))))
                                 throw new IOException("known_hosts changed while the key was being verified. No enrollment was committed; inspect and retry.");
+                            AppLock.EnsureAccess(access);
                             if (existed) File.Replace(temporary, path, null); else File.Move(temporary, path);
                         }
                         finally { if (File.Exists(temporary)) File.Delete(temporary); }
@@ -287,6 +293,7 @@ namespace RelayDesk
         }
         private static ToolReply RunTool(string executable, IEnumerable<string> arguments, int timeout, CancellationToken cancellation = default(CancellationToken))
         {
+            string access = AppLock.CaptureAccess();
             cancellation.ThrowIfCancellationRequested();
             var start = new ProcessStartInfo(executable, String.Join(" ", arguments.Select(Platform.QuoteArgument)))
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = Path.GetDirectoryName(executable) };
@@ -304,6 +311,12 @@ namespace RelayDesk
                 var clock = Stopwatch.StartNew();
                 while (!process.WaitForExit(50))
                 {
+                    try { AppLock.EnsureAccess(access); }
+                    catch (InvalidOperationException)
+                    {
+                        try { process.Kill(); } catch (InvalidOperationException) { }
+                        throw;
+                    }
                     if (cancellation.IsCancellationRequested || clock.ElapsedMilliseconds > timeout)
                     {
                         try { process.Kill(); } catch (InvalidOperationException) { }
@@ -313,6 +326,7 @@ namespace RelayDesk
                     }
                 }
                 process.WaitForExit(); cancellation.ThrowIfCancellationRequested();
+                AppLock.EnsureAccess(access);
                 lock (gate)
                 {
                     if (overflow) throw new IOException("The SSH host-key tool exceeded its bounded output limit.");
@@ -339,6 +353,7 @@ namespace RelayDesk
         internal event EventHandler KeyTrusted;
         internal HostKeyTrustWindow(HostProfile profile, bool scanOnLoad = true)
         {
+            AppLock.EnsureAccess();
             this.profile = Platform.CopyProfile(profile);
             Title = profile.Name + " · Verify SSH host key"; Width = 760; Height = 620; MinWidth = 620; MinHeight = 510;
             WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = new SolidColorBrush(Color.FromRgb(17, 24, 32)); Foreground = Brushes.Gainsboro; FontSize = 14;

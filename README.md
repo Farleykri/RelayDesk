@@ -30,6 +30,7 @@ RelayDesk is a Windows desktop SSH workspace with a local MCP connector. Open yo
 | Connect your assistant | A guided Codex and Claude Desktop setup, private settings backups, and a local MCP health check. |
 | Work across machines | Host profiles, tabs, split panes, a watch grid, and saved workspaces. |
 | Keep control | Share a session once or allow a saved host persistently. Pause access, set approval policies, or take the keyboard back. |
+| Lock your workspace | Optional local app lock with Windows Hello, a master-password fallback, idle locking, and MCP enforcement. |
 | Handle interactive terminals | Pager continuation, named keys, command tracking, and incremental output. |
 | Keep credentials local | Masked entry and optional Windows-protected password storage with automatic sign-in. |
 | Review your work | Opt-in recording, replay, snapshots, snippets, SFTP tools, and an optional local-model assistant. |
@@ -97,6 +98,15 @@ Enter credentials locally. Saved passwords use Windows account protection and ar
 - **Immediate control:** pause the host or take over locally. Saved pauses survive reconnects.
 
 SSH host-key checking stays strict. Host sharing, file access, password saving, and client setup are separate choices. See the [access guide](docs/REFERENCE.md#host-policy-and-local-control) for exact behavior and limits.
+
+**Optional app lock:** open **App lock** to set a master password and optionally enable Windows Hello. When enabled, RelayDesk starts locked and also locks with Windows or after your chosen idle period. **Lock now** or **Ctrl+Shift+L** hides hosts and terminals and blocks connections and assistant access. See the [app-lock guide](docs/REFERENCE.md#app-lock) for session behavior and security limits.
+
+<details>
+<summary>Preview the locked workspace</summary>
+
+![RelayDesk lock screen with a masked master-password field and no host inventory visible. Rendered with isolated demo data.](docs/images/app-lock.png)
+
+</details>
 
 ## Local connections, clear boundaries
 

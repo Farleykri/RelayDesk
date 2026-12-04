@@ -153,6 +153,7 @@ namespace RelayDesk
 
         internal void AddSession(LiveSshWindow terminal, HostProfile profile)
         {
+            AppLock.EnsureAccess();
             if (terminal == null || profile == null) throw new ArgumentNullException("terminal");
             if (closing) throw new InvalidOperationException("The session workspace is closing.");
             var session = new Session { Terminal = terminal, Profile = profile, Root = terminal.TakeSessionContent() };
@@ -179,6 +180,23 @@ namespace RelayDesk
                 if (session.Label != null) session.Label.Text = updated.Name;
             }
             UpdateStatus();
+        }
+
+        internal void ApplyAppLock(bool disconnect)
+        {
+            Exception failure = null;
+            foreach (Session session in sessions.ToArray())
+            {
+                try { session.Terminal.OnAppLocked(disconnect); }
+                catch (Exception error) { if (failure == null) failure = error; }
+            }
+            if (failure != null) throw new InvalidOperationException("Some terminal connections could not be fully locked. Keep RelayDesk locked and restart it before continuing.", failure);
+        }
+
+        internal void ApplyAppUnlock()
+        {
+            AppLock.EnsureAccess();
+            foreach (Session session in sessions.ToArray()) session.Terminal.OnAppUnlocked();
         }
 
         private void SetMode(string value)

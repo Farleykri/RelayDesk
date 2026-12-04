@@ -36,6 +36,7 @@ namespace RelayDesk
 
         internal FileBrowserWindow(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             if (profile == null) throw new ArgumentNullException("profile");
             this.profile = profile;
             Title = profile.Name + " · Files"; Width = 1120; Height = 760; MinWidth = 780; MinHeight = 520;
@@ -80,19 +81,24 @@ namespace RelayDesk
         private async void Run(Func<DesktopSftpClient, Action> work)
         {
             if (busy) return;
+            string access;
+            try { access = AppLock.CaptureAccess(); }
+            catch (InvalidOperationException error) { status.Text = error.Message; return; }
             busy = true; lock (clientLock) cancelRequested = false; foreach (Button button in operations) button.IsEnabled = false; status.Text = "Connecting and transferring. Cancel transfer stops this file connection.";
             try
             {
                 Action update = await Task.Run(delegate
                 {
+                    AppLock.EnsureAccess(access);
                     using (var client = new DesktopSftpClient(profile))
                     {
                         lock (clientLock) { if (closed || cancelRequested) throw new OperationCanceledException("The file operation was canceled."); activeClient = client; }
-                        try { return work(client); }
+                        try { AppLock.EnsureAccess(access); Action result = work(client); AppLock.EnsureAccess(access); return result; }
                         finally { lock (clientLock) activeClient = null; }
                     }
                 });
-                if (IsLoaded) update();
+                AppLock.EnsureAccess(access);
+                if (IsLoaded && !closed) update();
             }
             catch (Exception error) { if (IsLoaded) status.Text = error.Message; }
             finally { busy = false; if (IsLoaded) foreach (Button button in operations) button.IsEnabled = true; }
@@ -205,6 +211,7 @@ namespace RelayDesk
         private readonly Process process;
         private readonly Stream input;
         private readonly Stream output;
+        private readonly string accessEpoch = AppLock.CaptureAccess();
         private readonly Timer expiry;
         private readonly HashSet<string> extensions = new HashSet<string>(StringComparer.Ordinal);
         private uint nextId;
@@ -452,6 +459,7 @@ namespace RelayDesk
         }
         private void Send(byte operation, uint? id, Action<BinaryWriter> fields)
         {
+            AppLock.EnsureAccess(accessEpoch);
             if (disposed) throw new IOException("The file connection was closed or canceled.");
             using (var buffer = new MemoryStream())
             using (var writer = new BinaryWriter(buffer))
@@ -463,9 +471,12 @@ namespace RelayDesk
         }
         private BinaryReader ReadPacket()
         {
+            AppLock.EnsureAccess(accessEpoch);
             byte[] length = ReadExact(output, 4); uint count = ((uint)length[0] << 24) | ((uint)length[1] << 16) | ((uint)length[2] << 8) | length[3];
             if (count < 1 || count > 8388608) throw new IOException("The server returned an invalid SFTP packet length.");
-            return new BinaryReader(new MemoryStream(ReadExact(output, (int)count), false));
+            byte[] bytes = ReadExact(output, (int)count);
+            AppLock.EnsureAccess(accessEpoch);
+            return new BinaryReader(new MemoryStream(bytes, false));
         }
         private static byte[] ReadExact(Stream source, int count) { byte[] bytes = new byte[count]; int offset = 0; while (offset < count) { int received = source.Read(bytes, offset, count - offset); if (received <= 0) throw new IOException("The SFTP connection ended before responding."); offset += received; } return bytes; }
         private static uint ReadUInt(BinaryReader reader) { byte[] bytes = reader.ReadBytes(4); if (bytes.Length != 4) throw new IOException("Truncated SFTP integer."); return ((uint)bytes[0] << 24) | ((uint)bytes[1] << 16) | ((uint)bytes[2] << 8) | bytes[3]; }

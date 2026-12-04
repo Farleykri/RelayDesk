@@ -251,8 +251,8 @@ internal static class AgentFilesSmoke
 '@ | Set-Content -LiteralPath $source -Encoding UTF8
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-& $compiler /nologo /target:exe /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$binary" `
-    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AgentFiles.cs') $source
+& $compiler /nologo /reference:System.Security.dll /target:exe /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$binary" `
+    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\AgentFiles.cs') $source
 if ($LASTEXITCODE -ne 0) { throw 'Agent file smoke test compilation failed.' }
 & $binary
 if ($LASTEXITCODE -ne 0) { throw 'Agent file protocol smoke test failed.' }

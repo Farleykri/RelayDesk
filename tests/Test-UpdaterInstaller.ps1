@@ -268,7 +268,7 @@ internal static class UpdaterInstallerFixture
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:UpdaterInstallerFixture `
     /reference:System.Web.Extensions.dll /reference:System.Security.dll "/out:$binary" `
-    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\UpdatePathSafety.cs') (Join-Path $project 'src\UpdateInstaller.cs') $source
+    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\UpdatePathSafety.cs') (Join-Path $project 'src\UpdateInstaller.cs') $source
 if ($LASTEXITCODE -ne 0) { throw 'Update installer fixture compilation failed.' }
 & $binary $testRoot
 if ($LASTEXITCODE -ne 0) { throw 'Update installer checks failed.' }

@@ -73,6 +73,7 @@ namespace RelayDesk
 
         internal LiveSshWindow(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             this.profile = profile;
             terminal = new SshTerminal(profile);
             target = String.Format(CultureInfo.InvariantCulture, "{0}{1}:{2}",
@@ -240,7 +241,7 @@ namespace RelayDesk
 
         private void StartTerminal()
         {
-            if (closed || savedConnectionInvalid || terminalStarted || hostIdentityChecking || hostIdentityBlocked) return;
+            if (AppLock.IsLocked || closed || savedConnectionInvalid || terminalStarted || hostIdentityChecking || hostIdentityBlocked) return;
             if (UsesDirectHostIdentityCheck) BeginHostIdentityCheck();
             else StartVerifiedTerminal();
         }
@@ -398,7 +399,8 @@ namespace RelayDesk
 
         private void UpdateControls()
         {
-            bool running = !closed && terminal.IsRunning;
+            bool unlocked = !AppLock.IsLocked;
+            bool running = unlocked && !closed && terminal.IsRunning;
             bool pending = activeRequest != null;
             bool passwordPrompt = AtPasswordPrompt;
             state.Text = target + (sharing == null ? "  ·  Private session" : "  ·  Shared session") +
@@ -406,7 +408,7 @@ namespace RelayDesk
                 (auditWarning == null ? "" : "  ·  Audit unavailable") + (passwordStorageWarning == null ? "" : "  ·  Password save failed");
             state.Foreground = auditWarning == null ? (sharing == null ? MutedColor : AccentColor) : ColorBrush(255, 188, 120);
             shareButton.Content = profile.PersistentMcpAccess ? (profile.PersistentMcpPaused ? "Resume MCP" : sharing == null ? "Enable MCP" : "Pause MCP host") : sharing == null ? "Share session" : "Stop sharing";
-            shareButton.IsEnabled = sharing != null || (!savedConnectionInvalid && profile.PersistentMcpAccess && profile.PersistentMcpPaused && profile.AgentCommandMode != "blocked") || (running && !savedConnectionInvalid && authenticated && AtCommandPrompt && lineInput.Text.Length == 0 && !pending && profile.AgentCommandMode != "blocked");
+            shareButton.IsEnabled = unlocked && (sharing != null || (!savedConnectionInvalid && profile.PersistentMcpAccess && profile.PersistentMcpPaused && profile.AgentCommandMode != "blocked") || (running && !savedConnectionInvalid && authenticated && AtCommandPrompt && lineInput.Text.Length == 0 && !pending && profile.AgentCommandMode != "blocked"));
             commandPanel.Visibility = authenticated && !passwordPrompt ? Visibility.Visible : Visibility.Collapsed;
             passwordPanel.Visibility = passwordPrompt ? Visibility.Visible : Visibility.Collapsed;
             lineInput.IsEnabled = running && authenticated && !passwordPrompt && !pending;
@@ -422,6 +424,7 @@ namespace RelayDesk
 
         private void SendPassword()
         {
+            if (AppLock.IsLocked) { passwordInput.Clear(); return; }
             if (!passwordInput.IsEnabled)
                 return;
             string secret = passwordInput.Password;
@@ -462,6 +465,7 @@ namespace RelayDesk
 
         private void SendSpecial(string value)
         {
+            if (AppLock.IsLocked) return;
             if (value == "\u0003" && terminal.IsRunning && authenticated && !AtPasswordPrompt)
             {
                 CancelAgentCapture("Interrupted locally. Inspect the terminal for the remote outcome.");
@@ -475,6 +479,7 @@ namespace RelayDesk
         {
             try
             {
+                AppLock.EnsureAccess();
                 linesNeededForPrompt = screen.CompletedLines + 1;
                 MarkInputPending();
                 terminal.Send(value);
@@ -487,6 +492,7 @@ namespace RelayDesk
 
         private void ToggleSharing()
         {
+            if (AppLock.IsLocked) return;
             if (profile.PersistentMcpAccess)
             {
                 try
@@ -549,6 +555,7 @@ namespace RelayDesk
 
         private string ExecuteForAgent(object identity, string command)
         {
+            string access = AppLock.CaptureAccess();
             if (command != null && (String.IsNullOrWhiteSpace(command) || command.Length > CommandLimit ||
                 command.Any(character => character < ' ' || character > '~') || command != command.Trim()))
                 throw new InvalidOperationException("Enter a single CLI command using printable ASCII, with no leading or trailing spaces.");
@@ -570,17 +577,20 @@ namespace RelayDesk
             if (!request.Completed.Task.Wait(Math.Max(0, CommandMilliseconds - (int)request.Age.ElapsedMilliseconds)))
             {
                 string partial = (string)Dispatcher.Invoke(new Func<string>(() => GetRequestOutput(request)));
+                AppLock.EnsureAccess(access);
                 return partial + "\n[Command is still running or waiting for input. requestId=" + request.Id + ". Use get_shared_ssh_command or inspect the shared terminal; do not repeat the command.]";
             }
 
             AgentReply result = request.Completed.Task.Result;
             if (result.Error != null)
                 throw new InvalidOperationException(result.Error);
+            AppLock.EnsureAccess(access);
             return result.Output;
         }
 
         private void StartAgentCommand(object identity, AgentRequest request)
         {
+            AppLock.EnsureAccess(request.AccessEpoch);
             DrainOutput();
             ValidatePersistentGrant();
             if (request.Age.ElapsedMilliseconds >= DispatchMilliseconds)
@@ -596,6 +606,7 @@ namespace RelayDesk
                 throw new InvalidOperationException("The shared SSH session already has a command in progress or pending local input.");
 
             AuthorizeAgentInput(request.Command, continuing);
+            AppLock.EnsureAccess(request.AccessEpoch);
             DrainOutput();
             ValidateSharedIdentity(identity);
             if (activeRequest != null || inputPending || lineInput.Text.Length != 0 ||
@@ -667,6 +678,7 @@ namespace RelayDesk
 
         private sealed class AgentRequest
         {
+            internal readonly string AccessEpoch = AppLock.CaptureAccess();
             internal readonly string Command;
             internal readonly string Id = Guid.NewGuid().ToString("N");
             internal readonly Stopwatch Age = Stopwatch.StartNew();

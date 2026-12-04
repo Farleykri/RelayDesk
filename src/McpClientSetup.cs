@@ -81,6 +81,7 @@ namespace RelayDesk
 
     internal sealed class McpClientSetupBackend
     {
+        private readonly string accessEpoch = AppLock.CaptureAccess();
         private const int ConfigLimit = 4194304;
         private readonly string server;
         private readonly string codexHome;
@@ -287,6 +288,7 @@ namespace RelayDesk
         }
         private void Commit(string path, byte[] before, byte[] after)
         {
+            AppLock.EnsureAccess(accessEpoch);
             string directory = Path.GetDirectoryName(path); NoLinks(directory); Directory.CreateDirectory(directory);
             string temporary = Path.Combine(directory, ".relaydesk-mcp-" + Guid.NewGuid().ToString("N") + ".tmp");
             string journal = null;
@@ -298,6 +300,7 @@ namespace RelayDesk
                 if ((before == null) != (current == null) || before != null && !before.SequenceEqual(current)) throw new IOException("The client configuration changed during setup. Existing settings were kept; inspect and try again.");
                 NoLinks(path);
                 if (beforeCommitSwap != null) beforeCommitSwap(path);
+                AppLock.EnsureAccess(accessEpoch);
                 if (before == null) File.Move(temporary, path);
                 else
                 {

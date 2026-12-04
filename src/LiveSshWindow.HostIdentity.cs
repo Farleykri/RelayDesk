@@ -127,7 +127,7 @@ namespace RelayDesk
 
         private void StartVerifiedTerminal()
         {
-            if (closed || savedConnectionInvalid || terminalStarted || hostIdentityBlocked) return;
+            if (AppLock.IsLocked || closed || savedConnectionInvalid || terminalStarted || hostIdentityBlocked) return;
             terminalStarted = true;
             status.Text = "Opening SSH. Use the masked field when the host asks for a password.";
             try { terminal.Start(); }

@@ -57,6 +57,7 @@ namespace RelayDesk
 
         internal static async Task<string> ChatAsync(string endpoint, string model, string task, string context, CancellationToken cancellation)
         {
+            string access = AppLock.CaptureAccess();
             if (String.IsNullOrWhiteSpace(model) || model.Length > 256 || model.Any(Char.IsControl)) throw new ArgumentException("Choose or enter a local model name.");
             if (String.IsNullOrWhiteSpace(task) || task.Length > 4096) throw new ArgumentException("Enter a request up to 4096 characters.");
             if ((context ?? "").Length > 32768) throw new ArgumentException("Review and reduce terminal context to 32768 characters before sending.");
@@ -69,6 +70,7 @@ namespace RelayDesk
                 }
             };
             Dictionary<string, object> reply = await RequestAsync(ValidateEndpoint(endpoint), "chat/completions", body, cancellation).ConfigureAwait(false);
+            AppLock.EnsureAccess(access);
             object value;
             object[] choices;
             if (!reply.TryGetValue("choices", out value) || (choices = value as object[]) == null || choices.Length == 0)
@@ -168,6 +170,7 @@ namespace RelayDesk
 
         internal LocalAssistantWindow(string hostName, string selectedOutput)
         {
+            AppLock.EnsureAccess();
             Title = hostName + " · Local assistant";
             Width = 900; Height = 850; MinWidth = 650; MinHeight = 600;
             WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -244,6 +247,8 @@ namespace RelayDesk
         private async Task RunAsync(Func<CancellationToken, Task> operation)
         {
             if (pending != null) return;
+            try { AppLock.EnsureAccess(); }
+            catch (InvalidOperationException error) { status.Text = error.Message; return; }
             var request = new CancellationTokenSource(); pending = request;
             send.IsEnabled = refresh.IsEnabled = false; cancel.IsEnabled = true;
             endpoint.IsEnabled = model.IsEnabled = false;

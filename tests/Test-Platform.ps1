@@ -34,7 +34,7 @@ $listener = $null
 $platformLoaded = $false
 
 try {
-    & $compiler /nologo /target:library /langversion:5 /reference:System.Web.Extensions.dll "/out:$assembly" (Resolve-Path -LiteralPath $source).Path
+    & $compiler /nologo /target:library /langversion:5 /reference:System.Web.Extensions.dll /reference:System.Security.dll "/out:$assembly" (Resolve-Path -LiteralPath $source).Path (Join-Path $PSScriptRoot '..\src\AppLock.cs') (Join-Path $PSScriptRoot '..\src\WindowsHello.cs')
     if ($LASTEXITCODE -ne 0) {
         throw 'Platform compilation failed.'
     }

@@ -154,6 +154,7 @@ internal static class RelayDeskMcp
 
         Console.InputEncoding = new UTF8Encoding(false);
         Console.OutputEncoding = new UTF8Encoding(false);
+        AppLock.RemoteStateProvider = LiveSshBridge.RequestAppLockStatus;
         try
         {
             TextReader input = Console.In;
@@ -300,6 +301,18 @@ internal static class RelayDeskMcp
     }
 
     private static object CallTool(Dictionary<string, object> parameters)
+    {
+        try
+        {
+            string access = AppLock.CaptureAccess();
+            object result = CallUnlockedTool(parameters);
+            AppLock.EnsureAccess(access);
+            return result;
+        }
+        catch (InvalidOperationException error) { return ToolError(error.Message); }
+    }
+
+    private static object CallUnlockedTool(Dictionary<string, object> parameters)
     {
         string name = GetString(parameters, "name");
         string operation;
@@ -526,13 +539,16 @@ internal static class RelayDeskMcp
 
     private static object CheckPort(HostProfile profile)
     {
+        string access = AppLock.CaptureAccess();
         var timer = Stopwatch.StartNew();
         bool reachable = Platform.CheckTcp(profile, TcpTimeoutMs);
+        AppLock.EnsureAccess(access);
         return ToolResult(new { reachable = reachable, elapsedMs = timer.ElapsedMilliseconds });
     }
 
     private static object LinuxHealth(HostProfile profile)
     {
+        string access = AppLock.CaptureAccess();
         if (!string.IsNullOrWhiteSpace(profile.PuttySession))
             return ToolError("Linux metrics require a direct OpenSSH profile. A saved PuTTY session can contain different connection settings.");
         string address = Platform.GetAddress(profile);
@@ -573,11 +589,31 @@ internal static class RelayDeskMcp
             StandardErrorEncoding = new UTF8Encoding(false)
         };
 
+        AppLock.EnsureAccess(access);
         using (var process = Process.Start(start))
         {
             var stdout = Task.Factory.StartNew(() => Capture(process.StandardOutput));
             var stderr = Task.Factory.StartNew(() => Capture(process.StandardError));
-            if (!process.WaitForExit(SshTimeoutMs))
+            var elapsed = Stopwatch.StartNew();
+            while (!process.WaitForExit(100))
+            {
+                try { AppLock.EnsureAccess(access); }
+                catch (InvalidOperationException)
+                {
+                    try { process.Kill(); } catch (InvalidOperationException) { }
+                    process.WaitForExit(500);
+                    throw;
+                }
+                if (elapsed.ElapsedMilliseconds >= SshTimeoutMs) break;
+            }
+            try { AppLock.EnsureAccess(access); }
+            catch (InvalidOperationException)
+            {
+                try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
+                process.WaitForExit(500);
+                throw;
+            }
+            if (!process.HasExited)
             {
                 try { process.Kill(); }
                 catch (InvalidOperationException) { }

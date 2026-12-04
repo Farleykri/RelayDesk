@@ -15,6 +15,14 @@ Use [GitHub private vulnerability reporting](https://github.com/Farleykri/RelayD
 - Recording is opt-in. Remote output may contain secrets. Audit records are readable local JSON after best-effort redaction; review exports before sharing them. Never commit application data or private keys, including encrypted vault records.
 - The local-model assistant accepts loopback endpoints only. Updates contact the fixed GitHub repository only after you request a check/download. Terminal output sent through MCP is subject to the MCP client's data handling.
 
+## Optional app lock
+
+App lock is disabled until the user enables it locally. Enabled workspaces start locked; manual lock, configured inactivity, and Windows session-lock/disconnect events revoke access. Enforcement covers the desktop, saved-password retrieval, integrated and external connection launchers, shared-session broker, and all host-bearing MCP tools, including direct diagnostic and file paths. Protocol initialization and tool discovery remain available. Unlock is local only. Revoked request/session identities and stale authentication results cannot be reused after unlocking.
+
+The local master-password verifier uses PBKDF2-HMAC-SHA256 with 600,000 iterations, a random 32-byte salt, fixed-time comparison, and persisted retry throttling. Configuration is size-bounded, validated, atomically saved with a private ACL, and DPAPI-protected for the Windows account. Windows Hello is optional and uses the operating system's HWND-bound verification interface; canceled or unavailable authentication does not unlock. A master password is required as fallback and to change or disable the feature.
+
+This remains an application barrier. It does not introduce master-password encryption of existing profiles or SSH credentials. A process running as the Windows user, an older helper copy, or an administrator can access or alter account-owned data outside this app's controls. External terminal applications are outside RelayDesk's window/disconnect controls. Locking can stop further local input and suppress results; it cannot undo remote commands or writes already sent. Keep the Windows account and device secure.
+
 ## Client connection setup
 
 The Codex/Claude Desktop wizard reads settings only when you request a check or connection. Saving a registration requires explicit confirmation. It changes only the RelayDesk entry, preserves other settings, keeps private backups, and refuses malformed or concurrently changed configuration. Codex registration uses the official native desktop CLI through a private staged configuration; unsupported installations retain manual setup as a fallback.

@@ -93,18 +93,21 @@ namespace RelayDesk
         private List<HostProfile> profiles;
         private WorkspaceWindow workspace;
         private PersistentHostAccess persistentService;
+        private AppLockController appLock;
         private bool updatingAccessUi;
 
         public Workbench(Window window)
         {
+            AppLock.InitializeDesktop();
             this.window = window;
             hosts = Find<ListBox>("HostList");
             search = Find<TextBox>("HostSearch");
             footer = Find<TextBlock>("Footer");
             window.SourceInitialized += delegate { UseDarkTitle(window); };
-            profiles = Platform.LoadProfiles();
+            profiles = AppLock.IsLocked ? new List<HostProfile>() : Platform.LoadProfiles();
             window.Activated += delegate
             {
+                if (AppLock.IsLocked) return;
                 try
                 {
                     profiles = Platform.LoadProfiles();
@@ -116,20 +119,20 @@ namespace RelayDesk
 
             Find<Button>("HostNavButton").Click += delegate { ShowAgent(false); };
             Find<Button>("AgentNavButton").Click += delegate { ShowAgent(true); };
-            Find<Button>("NewHostButton").Click += delegate { Edit(null); };
-            Find<Button>("EmptyHostButton").Click += delegate { Edit(null); };
-            Find<Button>("EditHostButton").Click += delegate { if (Selected != null) Edit(Selected); };
-            Find<Button>("RemoveHostButton").Click += delegate { Remove(); };
-            Find<Button>("ImportPuttyButton").Click += delegate { Import(); };
-            Find<Button>("ImportSshButton").Click += delegate { ImportSsh(); };
-            Find<Button>("RestoreWorkspaceButton").Click += delegate { RestoreWorkspace(); };
-            Find<Button>("HistoryButton").Click += delegate { new HistoryWindow(Selected) { Owner = window }.Show(); };
-            Find<Button>("HostToolsButton").Click += delegate { OpenHostTools(); };
+            Find<Button>("NewHostButton").Click += delegate { Run(() => Edit(null), null); };
+            Find<Button>("EmptyHostButton").Click += delegate { Run(() => Edit(null), null); };
+            Find<Button>("EditHostButton").Click += delegate { Run(() => { if (Selected != null) Edit(Selected); }, null); };
+            Find<Button>("RemoveHostButton").Click += delegate { Run(Remove, null); };
+            Find<Button>("ImportPuttyButton").Click += delegate { Run(Import, null); };
+            Find<Button>("ImportSshButton").Click += delegate { Run(ImportSsh, null); };
+            Find<Button>("RestoreWorkspaceButton").Click += delegate { Run(RestoreWorkspace, null); };
+            Find<Button>("HistoryButton").Click += delegate { Run(() => new HistoryWindow(Selected) { Owner = window }.Show(), null); };
+            Find<Button>("HostToolsButton").Click += delegate { Run(OpenHostTools, null); };
             Find<Button>("LocalTerminalButton").Click += delegate { Run(Platform.StartTerminal, "Opened local PowerShell."); };
-            Find<Button>("UpdatesButton").Click += delegate { new UpdateWindow(window).ShowDialog(); };
-            Find<Button>("McpSetupButton").Click += delegate { new McpSetupWindow(window).ShowDialog(); };
+            Find<Button>("UpdatesButton").Click += delegate { Run(() => new UpdateWindow(window).ShowDialog(), null); };
+            Find<Button>("McpSetupButton").Click += delegate { Run(() => new McpSetupWindow(window).ShowDialog(), null); };
             Find<Button>("ConnectButton").Click += delegate { OpenSsh(); };
-            Find<Button>("SftpButton").Click += delegate { if (Selected != null) new FileBrowserWindow(Selected) { Owner = window }.Show(); };
+            Find<Button>("SftpButton").Click += delegate { Run(() => { if (Selected != null) new FileBrowserWindow(Selected) { Owner = window }.Show(); }, null); };
             Find<Button>("PuttyButton").Click += delegate { Connect(Platform.StartPutty, "PuTTY"); };
             Find<Button>("ProbeButton").Click += async delegate { await CheckPort(); };
             Find<Button>("AgentConfigCopyButton").Click += delegate
@@ -145,16 +148,20 @@ namespace RelayDesk
                     OpenSsh();
             };
             window.PreviewKeyDown += OnKeyDown;
-            window.Closed += delegate { if (persistentService != null) persistentService.Dispose(); TunnelManager.StopAll(); CredentialVault.Lock(); };
+            window.Closed += delegate { if (appLock != null) appLock.Dispose(); if (persistentService != null) persistentService.Dispose(); TunnelManager.StopAll(); CredentialVault.Lock(); AppLock.DisposeDesktop(); };
             RoutedEventHandler changeDefaultMcp = delegate
             {
-                if (updatingAccessUi) return;
+                if (updatingAccessUi || AppLock.IsLocked) return;
                 Run(() => LocalPreferences.NewHostsAllowMcp = Find<CheckBox>("DefaultPersistentMcpCheck").IsChecked == true, "Updated the default MCP permission for newly added hosts.");
             };
             Find<CheckBox>("DefaultPersistentMcpCheck").Checked += changeDefaultMcp;
             Find<CheckBox>("DefaultPersistentMcpCheck").Unchecked += changeDefaultMcp;
             Find<Button>("PauseAllMcpButton").Click += delegate { SetAllPersistentPaused(true); };
             Find<Button>("ResumeAllMcpButton").Click += delegate { SetAllPersistentPaused(false); };
+            appLock = new AppLockController(window,
+                disconnect => { if (workspace != null) workspace.ApplyAppLock(disconnect); },
+                () => { if (workspace != null) workspace.ApplyAppUnlock(); },
+                ClearLockedHosts, ReloadUnlockedHosts);
             ShowAgent(false);
             RefreshList();
             footer.Text = "Ctrl+N  New host     Ctrl+F  Find host";
@@ -178,6 +185,7 @@ namespace RelayDesk
 
         private void RefreshList(string preferred = null)
         {
+            if (AppLock.IsLocked) return;
             string selectedId = preferred ?? (Selected == null ? "" : Selected.Id);
             string term = search.Text.Trim();
             var matching = profiles
@@ -198,6 +206,7 @@ namespace RelayDesk
 
         private void UpdateSelection()
         {
+            if (AppLock.IsLocked) return;
             HostProfile host = Selected;
             Find<ScrollViewer>("HostDetail").Visibility = host == null ? Visibility.Collapsed : Visibility.Visible;
             Find<StackPanel>("EmptyHost").Visibility = host == null ? Visibility.Visible : Visibility.Collapsed;
@@ -234,6 +243,7 @@ namespace RelayDesk
 
         private void ShowAgent(bool agent)
         {
+            if (AppLock.IsLocked) return;
             Find<Grid>("HostsPage").Visibility = agent ? Visibility.Collapsed : Visibility.Visible;
             Find<ScrollViewer>("AgentPage").Visibility = agent ? Visibility.Visible : Visibility.Collapsed;
             Find<Button>("HostNavButton").Background = agent ? Brushes.Transparent : new SolidColorBrush(Color.FromRgb(33, 58, 57));
@@ -250,6 +260,7 @@ namespace RelayDesk
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            if (AppLock.IsLocked) return;
             if (Keyboard.Modifiers != ModifierKeys.Control)
                 return;
             if (e.Key == Key.N)
@@ -269,12 +280,14 @@ namespace RelayDesk
 
         private void Edit(HostProfile existing)
         {
+            string access = AppLock.CaptureAccess();
             var editor = new ProfileEditor(window, existing);
             if (editor.Window.ShowDialog() != true)
                 return;
             bool saved = false;
             try
             {
+                AppLock.EnsureAccess(access);
                 HostProfile edited = editor.Result;
                 var next = Platform.LoadProfiles();
                 if (existing != null)
@@ -305,12 +318,14 @@ namespace RelayDesk
 
         private void Remove()
         {
+            string access = AppLock.CaptureAccess();
             HostProfile host = Selected;
             if (host == null)
                 return;
             if (MessageBox.Show(window, "Remove " + host.Name + " from RelayDesk?", "Remove host",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
                 return;
+            AppLock.EnsureAccess(access);
             var next = profiles.Where(profile => profile.Id != host.Id).ToList();
             if (Save(next))
             {
@@ -322,6 +337,7 @@ namespace RelayDesk
 
         private void Import()
         {
+            string access = AppLock.CaptureAccess();
             List<HostProfile> available;
             try
             {
@@ -368,6 +384,7 @@ namespace RelayDesk
             dialog.Content = panel;
             if (dialog.ShowDialog() != true)
                 return;
+            AppLock.EnsureAccess(access);
 
             var chosen = options.Where(option => option.IsChecked == true).Select(option => (HostProfile)option.Tag).ToList();
             if (chosen.Count == 0 || !Save(profiles.Concat(chosen).ToList()))
@@ -381,6 +398,7 @@ namespace RelayDesk
         {
             try
             {
+                AppLock.EnsureAccess();
                 Platform.SaveProfiles(next);
             }
             catch (Exception error)
@@ -400,6 +418,8 @@ namespace RelayDesk
 
         private async Task CheckPort()
         {
+            if (AppLock.IsLocked) return;
+            string access = AppLock.CaptureAccess();
             HostProfile host = Selected;
             if (host == null || !pendingChecks.Add(host.Id))
                 return;
@@ -408,12 +428,13 @@ namespace RelayDesk
             try
             {
                 bool open = await Task.Run(() => Platform.CheckTcp(host));
-                if (profiles.Any(item => item.Id == host.Id && item.Address == host.Address && item.Port == host.Port))
+                AppLock.EnsureAccess(access);
+                if (!AppLock.IsLocked && CurrentAccess(access) && profiles.Any(item => item.Id == host.Id && item.Address == host.Address && item.Port == host.Port))
                     checks[host.Id] = (open ? "TCP port reachable" : "TCP port unreachable") + " · " + DateTime.Now.ToString("t");
             }
             catch (Exception error)
             {
-                if (profiles.Any(item => item.Id == host.Id && item.Address == host.Address && item.Port == host.Port))
+                if (!AppLock.IsLocked && CurrentAccess(access) && profiles.Any(item => item.Id == host.Id && item.Address == host.Address && item.Port == host.Port))
                     checks[host.Id] = error.Message;
             }
             finally
@@ -425,6 +446,7 @@ namespace RelayDesk
 
         private void OpenSsh()
         {
+            if (AppLock.IsLocked) return;
             HostProfile host = Selected;
             if (host == null)
                 return;
@@ -443,6 +465,7 @@ namespace RelayDesk
 
         private LiveSshWindow CreateSession(HostProfile host)
         {
+            AppLock.EnsureAccess();
             if (workspace == null)
             {
                 workspace = new WorkspaceWindow();
@@ -457,6 +480,7 @@ namespace RelayDesk
 
         private LiveSshWindow OpenAgentHost(HostProfile host)
         {
+            AppLock.EnsureAccess();
             LiveSshWindow existing = workspace == null ? null : workspace.FindSession(host.Id);
             if (existing == null) return CreateSession(host);
             workspace.FocusSession(existing);
@@ -466,6 +490,7 @@ namespace RelayDesk
 
         private void RefreshPersistentAccessUi()
         {
+            if (AppLock.IsLocked) return;
             updatingAccessUi = true;
             try
             {
@@ -502,16 +527,20 @@ namespace RelayDesk
 
         private void ImportSsh()
         {
+            string access = AppLock.CaptureAccess();
             var picker = new Microsoft.Win32.OpenFileDialog { Title = "Import literal OpenSSH hosts", CheckFileExists = true };
             if (picker.ShowDialog(window) != true) return;
+            AppLock.EnsureAccess(access);
             Run(() => MergeImportedHosts(Platform.ImportSshConfig(picker.FileName)), "OpenSSH import reviewed.");
         }
 
         private void MergeImportedHosts(List<HostProfile> imported)
         {
+            string access = AppLock.CaptureAccess();
             var candidates = imported.Where(item => !profiles.Any(existing => existing.Address == item.Address && existing.User == item.User && existing.Port == item.Port && existing.JumpHost == item.JumpHost)).ToList();
             if (candidates.Count == 0) { footer.Text = "No new literal OpenSSH hosts found."; return; }
             if (MessageBox.Show(window, "Add these hosts? Persistent MCP access for new hosts is " + (LocalPreferences.NewHostsAllowMcp ? "enabled" : "disabled") + ". Separate fixed diagnostics stay disabled.\n\n" + String.Join("\n", candidates.Select(item => item.Name + " · " + item.Address)), "Import hosts", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            AppLock.EnsureAccess(access);
             foreach (HostProfile host in candidates) LocalPreferences.ApplyNewHostDefaults(host);
             var next = new List<HostProfile>(profiles);
             next.AddRange(candidates);
@@ -520,10 +549,12 @@ namespace RelayDesk
 
         private void OpenHostTools()
         {
+            string access = AppLock.CaptureAccess();
             HostProfile host = Selected;
             if (host == null) return;
             new HostToolsWindow(Platform.CopyProfile(host), MergeImportedHosts, edited =>
             {
+                AppLock.EnsureAccess(access);
                 var next = Platform.LoadProfiles();
                 int index = next.FindIndex(item => item.Id == edited.Id);
                 if (index < 0) return;
@@ -545,8 +576,9 @@ namespace RelayDesk
         {
             try
             {
+                AppLock.EnsureAccess();
                 operation();
-                footer.Text = status;
+                if (!AppLock.IsLocked && status != null) footer.Text = status;
             }
             catch (Exception error)
             {
@@ -556,7 +588,33 @@ namespace RelayDesk
 
         private void ShowError(Exception error)
         {
+            if (AppLock.IsLocked) return;
             MessageBox.Show(window, error.Message, "RelayDesk", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        private static bool CurrentAccess(string access)
+        {
+            try { AppLock.EnsureAccess(access); return true; }
+            catch (InvalidOperationException) { return false; }
+        }
+
+        private void ClearLockedHosts()
+        {
+            profiles.Clear();
+            checks.Clear();
+            search.Clear();
+            hosts.ItemsSource = null;
+            Find<ListBox>("PersistentHostList").ItemsSource = null;
+            Find<TextBox>("AgentConfig").Clear();
+            Find<ScrollViewer>("HostDetail").Visibility = Visibility.Collapsed;
+            foreach (string id in new[] { "HostTitle", "HostGroup", "HostEndpoint", "HostLink", "HostAgent", "HostNotes", "HostCount", "ProbeState" }) Find<TextBlock>(id).Text = "";
+            footer.Text = "";
+        }
+
+        private void ReloadUnlockedHosts()
+        {
+            try { profiles = Platform.LoadProfiles(); RefreshList(); ShowAgent(false); footer.Text = "Unlocked. Reopen an approved host to resume assistant access."; }
+            catch (Exception) { profiles = new List<HostProfile>(); RefreshList(); footer.Text = "RelayDesk is unlocked, but saved hosts could not be loaded."; }
         }
 
         [DllImport("dwmapi.dll")]

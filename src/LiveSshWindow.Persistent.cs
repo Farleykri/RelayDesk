@@ -54,6 +54,7 @@ namespace RelayDesk
 
         internal void RequestPersistentAccess()
         {
+            AppLock.EnsureAccess();
             HostProfile saved = ReadMatchingSavedHost();
             if (closed || savedConnectionInvalid || !PersistentHostAccess.IsAllowed(saved))
                 throw new InvalidOperationException("Persistent MCP access is revoked, paused or blocked for this host.");
@@ -84,6 +85,7 @@ namespace RelayDesk
 
         internal void ReconnectForPersistentAccess()
         {
+            AppLock.EnsureAccess();
             HostProfile saved = ReadMatchingSavedHost();
             if (!PersistentHostAccess.IsAllowed(saved)) throw new InvalidOperationException("Persistent host access is not available.");
             if (hostKeyFailure != null) throw new InvalidOperationException(hostKeyFailure);
@@ -93,7 +95,7 @@ namespace RelayDesk
 
         private void TryPersistentSharing()
         {
-            if (!persistentAccessRequested || closed || savedConnectionInvalid || !authenticated || !AtCommandPrompt || activeRequest != null || inputPending || lineInput.Text.Length != 0) return;
+            if (AppLock.IsLocked || !persistentAccessRequested || closed || savedConnectionInvalid || !authenticated || !AtCommandPrompt || activeRequest != null || inputPending || lineInput.Text.Length != 0) return;
             try
             {
                 HostProfile saved = ReadMatchingSavedHost();
@@ -160,7 +162,7 @@ namespace RelayDesk
 
         private void TryAutomaticSignIn()
         {
-            if (autoPasswordAttempted || !IsAutomaticLoginPasswordPrompt()) return;
+            if (AppLock.IsLocked || autoPasswordAttempted || !IsAutomaticLoginPasswordPrompt()) return;
             try
             {
                 HostProfile saved = ReadMatchingSavedHost();
@@ -262,6 +264,7 @@ namespace RelayDesk
 
         private void ValidatePersistentGrant()
         {
+            AppLock.EnsureAccess();
             if (!sharingFromPersistent) return;
             HostProfile saved;
             try { saved = ReadMatchingSavedHost(); }

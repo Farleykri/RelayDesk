@@ -43,6 +43,8 @@ Passwords belong in RelayDesk's masked local fields, not in chat or commands. Fi
 
 Application data stays under `%LOCALAPPDATA%\RelayDesk`, separate from the program folder. The installer does not register clients, enable host access, create startup tasks, or change that data. Future updates are available inside RelayDesk and require approval before installation.
 
+For an extra local access check, the user can enable **App lock** inside RelayDesk and choose a master password plus optional Windows Hello. It is off by default. An installing assistant must leave this setup to the user and never request or enter the master password through chat or commands.
+
 ## Expected completion report
 
 An installing assistant should report the installed version and path, checksum verification, whether RelayDesk launched, and the remaining client-reload or local-approval step. Do not print client configuration contents, environment tokens, passwords, private keys, or host inventories.

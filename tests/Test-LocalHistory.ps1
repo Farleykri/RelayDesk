@@ -95,7 +95,7 @@ internal static class HistoryFixture
 }
 '@ | Set-Content -LiteralPath $source -Encoding UTF8
 try {
-    & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /langversion:5 /warnaserror+ /r:System.Web.Extensions.dll /r:System.Security.dll "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\LocalHistory.cs') $source
+    & (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe') /nologo /target:exe /langversion:5 /warnaserror+ /r:System.Web.Extensions.dll /r:System.Security.dll "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\LocalHistory.cs') $source
     if ($LASTEXITCODE -ne 0) { throw 'History fixture compilation failed.' }
     & $binary $testRoot
     if ($LASTEXITCODE -ne 0) { throw 'Local history checks failed.' }

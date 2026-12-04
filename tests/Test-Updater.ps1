@@ -17,6 +17,11 @@ using System.Web.Script.Serialization;
 using System.Windows.Controls;
 using RelayDesk;
 namespace RelayDesk {
+    internal static class AppLock {
+        internal static string CaptureAccess(){return "isolated-update-fixture";}
+        internal static void EnsureAccess(string access){}
+        internal static bool IsLocked {get{return false;}}
+    }
     internal static class Platform {
         internal static string DataDirectoryOverride;
         internal static string DataDirectory {get{return DataDirectoryOverride;}}

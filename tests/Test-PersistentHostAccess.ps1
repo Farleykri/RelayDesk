@@ -54,6 +54,8 @@ namespace RelayDesk
         internal void StartEmbeddedSession() { }
         internal void CloseEmbeddedSession() { IsClosed = true; IsShared = false; if (StatusChanged != null) StatusChanged(this, EventArgs.Empty); }
         internal void ApplyHostOptions(HostProfile profile) { }
+        internal void OnAppLocked(bool disconnect) { IsShared = false; SharedSessionId = null; }
+        internal void OnAppUnlocked() { }
     }
 
     internal static class LiveSshBridge
@@ -264,13 +266,13 @@ internal static class PersistentHostFixture
 }
 '@ | Set-Content -LiteralPath $fixtureSource -Encoding UTF8
 
-& (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:PersistentHostFixture "/out:$fixtureBinary" `
+& (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /reference:System.Security.dll /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:PersistentHostFixture "/out:$fixtureBinary" `
     "/reference:$(Join-Path $wpf 'WindowsBase.dll')" `
     "/reference:$(Join-Path $wpf 'PresentationCore.dll')" `
     "/reference:$(Join-Path $wpf 'PresentationFramework.dll')" `
     "/reference:$(Join-Path $framework 'System.Xaml.dll')" `
     "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')" `
-    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\PersistentHostAccess.cs') (Join-Path $project 'src\WorkspaceWindow.cs') $fixtureSource
+    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\PersistentHostAccess.cs') (Join-Path $project 'src\WorkspaceWindow.cs') $fixtureSource
 if ($LASTEXITCODE -ne 0) { throw 'Persistent host fixture compilation failed.' }
 & $fixtureBinary $testRoot
 if ($LASTEXITCODE -ne 0) { throw 'Persistent host access checks failed.' }

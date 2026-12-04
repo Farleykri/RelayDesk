@@ -43,6 +43,7 @@ namespace RelayDesk
 
         internal static List<CredentialInfo> List()
         {
+            AppLock.EnsureAccess();
             var result = new List<CredentialInfo>();
             if (!Directory.Exists(DirectoryPath)) return result;
             foreach (string path in Directory.GetFiles(DirectoryPath, "*.json"))
@@ -61,6 +62,7 @@ namespace RelayDesk
 
         internal static string Save(string label, string secret, string kind)
         {
+            string access = AppLock.CaptureAccess();
             if (String.IsNullOrWhiteSpace(label) || label.Length > 96) throw new ArgumentException("Give this credential a label up to 96 characters.");
             if (String.IsNullOrEmpty(secret) || secret.Length > 16384) throw new ArgumentException("Enter a credential up to 16384 characters.");
             if (kind != "password" && kind != "passphrase" && kind != "token") throw new ArgumentException("Choose a credential type.");
@@ -71,6 +73,7 @@ namespace RelayDesk
                 var value = new CredentialInfo { Id = Guid.NewGuid().ToString("N"), Label = label.Trim(), Kind = kind, Protected = Convert.ToBase64String(encrypted), CreatedUtc = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture) };
                 Directory.CreateDirectory(DirectoryPath);
                 string json = new JavaScriptSerializer().Serialize(value);
+                AppLock.EnsureAccess(access);
                 using (var file = new FileStream(RecordPath(value.Id), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 using (var writer = new StreamWriter(file, new UTF8Encoding(false))) writer.Write(json);
                 return value.Id;
@@ -80,23 +83,33 @@ namespace RelayDesk
 
         internal static void Unlock(string id)
         {
+            string access = AppLock.CaptureAccess();
             CredentialInfo value = new JavaScriptSerializer().Deserialize<CredentialInfo>(File.ReadAllText(RecordPath(id)));
             if (value == null || value.Id != id) throw new InvalidDataException("The saved local credential is invalid.");
             byte[] plain = ProtectedData.Unprotect(Convert.FromBase64String(value.Protected), Entropy, DataProtectionScope.CurrentUser);
-            lock (Gate)
+            try
             {
-                if (cacheDirectory != Platform.DataDirectory) Lock();
-                cacheDirectory = Platform.DataDirectory;
-                byte[] previous;
-                if (Unlocked.TryGetValue(id, out previous)) Array.Clear(previous, 0, previous.Length);
-                Unlocked[id] = plain;
+                lock (Gate)
+                {
+                    AppLock.EnsureAccess(access);
+                    if (cacheDirectory != Platform.DataDirectory) Lock();
+                    cacheDirectory = Platform.DataDirectory;
+                    byte[] previous;
+                    if (Unlocked.TryGetValue(id, out previous)) Array.Clear(previous, 0, previous.Length);
+                    Unlocked[id] = plain;
+                    plain = null;
+                }
             }
+            finally { if (plain != null) Array.Clear(plain, 0, plain.Length); }
         }
 
         internal static bool TryGetUnlocked(string id, out string secret)
         {
+            secret = null;
+            string access = AppLock.CaptureAccess();
             lock (Gate)
             {
+                AppLock.EnsureAccess(access);
                 byte[] plain;
                 if (cacheDirectory == Platform.DataDirectory && Unlocked.TryGetValue(id ?? "", out plain)) { secret = Encoding.UTF8.GetString(plain); return true; }
                 secret = null;
@@ -107,6 +120,7 @@ namespace RelayDesk
         internal static bool TryGetForAutomaticSignIn(string id, out string secret)
         {
             secret = null;
+            string access = AppLock.CaptureAccess();
             byte[] plain = null;
             try
             {
@@ -116,6 +130,7 @@ namespace RelayDesk
                 if (plain.Length == 0 || plain.Length > 2048) return false;
                 string password = new UTF8Encoding(false, true).GetString(plain);
                 if (password.Length == 0 || password.Length > 512 || password.Any(Char.IsControl)) return false;
+                AppLock.EnsureAccess(access);
                 secret = password;
                 return true;
             }
@@ -139,6 +154,7 @@ namespace RelayDesk
 
         internal static void Remove(string id)
         {
+            AppLock.EnsureAccess();
             string path = RecordPath(id);
             lock (Gate)
             {
@@ -158,6 +174,7 @@ namespace RelayDesk
         private readonly StringBuilder errors = new StringBuilder();
         internal ManagedTunnel(HostProfile profile)
         {
+            string access = AppLock.CaptureAccess();
             HostId = profile.Id;
             HostName = profile.Name;
             Specifications = profile.LocalPortForwards;
@@ -170,6 +187,7 @@ namespace RelayDesk
             };
             process = new Process { StartInfo = start };
             process.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) { if (args.Data != null) lock (errors) { if (errors.Length < 6000) errors.AppendLine(args.Data); } };
+            AppLock.EnsureAccess(access);
             process.Start();
             process.BeginErrorReadLine();
             process.BeginOutputReadLine();
@@ -188,6 +206,7 @@ namespace RelayDesk
         private static readonly Dictionary<string, ManagedTunnel> Tunnels = new Dictionary<string, ManagedTunnel>();
         internal static ManagedTunnel Start(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             lock (Tunnels)
             {
                 ManagedTunnel current;
@@ -201,7 +220,7 @@ namespace RelayDesk
                 return tunnel;
             }
         }
-        internal static List<ManagedTunnel> List() { lock (Tunnels) return Tunnels.Values.ToList(); }
+        internal static List<ManagedTunnel> List() { AppLock.EnsureAccess(); lock (Tunnels) return Tunnels.Values.ToList(); }
         internal static void Stop(string hostId)
         {
             lock (Tunnels) { ManagedTunnel value; if (Tunnels.TryGetValue(hostId, out value)) { Tunnels.Remove(hostId); value.Dispose(); } }
@@ -225,6 +244,7 @@ namespace RelayDesk
 
         internal HostToolsWindow(HostProfile profile, Action<List<HostProfile>> importHosts = null, Action<HostProfile> saveProfile = null)
         {
+            AppLock.EnsureAccess();
             this.profile = Platform.CopyProfile(profile);
             this.importHosts = importHosts;
             this.saveProfile = saveProfile;
@@ -408,6 +428,7 @@ namespace RelayDesk
         }
         private static string RunSshTool(string executable, IEnumerable<string> arguments)
         {
+            string access = AppLock.CaptureAccess();
             var start = new ProcessStartInfo(Platform.RequireOpenSsh(executable), String.Join(" ", arguments.Select(Platform.QuoteArgument))) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
             using (Process process = Process.Start(start))
             {
@@ -416,6 +437,7 @@ namespace RelayDesk
                 Task<string> error = process.StandardError.ReadToEndAsync();
                 if (!process.WaitForExit(5000)) { process.Kill(); throw new TimeoutException("OpenSSH did not finish. Use the interactive key command when a passphrase is required."); }
                 Task.WaitAll(output, error);
+                AppLock.EnsureAccess(access);
                 string text = output.Result + error.Result;
                 if (process.ExitCode != 0) throw new InvalidOperationException(String.IsNullOrWhiteSpace(text) ? "OpenSSH could not complete this action." : text.Trim());
                 return text.Trim();
@@ -423,6 +445,7 @@ namespace RelayDesk
         }
         private static void StartInteractive(string executable, IEnumerable<string> arguments)
         {
+            AppLock.EnsureAccess();
             var start = new ProcessStartInfo(Platform.RequireOpenSsh(executable), String.Join(" ", arguments.Select(Platform.QuoteArgument))) { UseShellExecute = false, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
             using (Process process = Process.Start(start)) { if (process == null) throw new InvalidOperationException("OpenSSH could not start."); }
         }
@@ -432,7 +455,7 @@ namespace RelayDesk
         private void AddAction(Panel panel, string label, Action action)
         {
             var button = ProfileEditor.Button(label, false); button.Margin = new Thickness(0, 0, 6, 6); panel.Children.Add(button);
-            button.Click += delegate { try { action(); } catch (Exception error) { status.Text = error.Message; } };
+            button.Click += delegate { try { AppLock.EnsureAccess(); action(); } catch (Exception error) { status.Text = error.Message; } };
         }
         private static void AddTab(TabControl tabs, string title, Panel panel) { tabs.Items.Add(new TabItem { Header = title, Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } }); }
         private static TextBox Input(Panel panel, string label, string value)

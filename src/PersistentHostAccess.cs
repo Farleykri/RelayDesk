@@ -34,7 +34,7 @@ namespace RelayDesk
 
         internal static bool IsAllowed(HostProfile profile)
         {
-            return HasGrant(profile) && !profile.PersistentMcpPaused && !IsPausedInProcess(profile.Id);
+            return !AppLock.IsLocked && HasGrant(profile) && !profile.PersistentMcpPaused && !IsPausedInProcess(profile.Id);
         }
 
         private static bool HasGrant(HostProfile profile)
@@ -72,6 +72,7 @@ namespace RelayDesk
         {
             return OnUi(delegate
             {
+                AppLock.EnsureAccess();
                 var result = new List<object>();
                 foreach (HostProfile profile in Platform.LoadProfiles().Where(HasGrant).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
                 {
@@ -87,6 +88,7 @@ namespace RelayDesk
             ValidateId(hostId);
             return OnUi(delegate
             {
+                AppLock.EnsureAccess();
                 HostProfile profile = AuthorizedProfile(hostId);
                 if (!IsAllowed(profile)) return Descriptor(profile, "paused", null);
                 LiveSshWindow terminal = openOrReuse(Platform.CopyProfile(profile));
@@ -144,10 +146,16 @@ namespace RelayDesk
 
         private Dictionary<string, object> OnUi(Func<Dictionary<string, object>> operation)
         {
+            string access = AppLock.CaptureAccess();
             if (disposed || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
                 throw new InvalidOperationException("Open RelayDesk desktop to use approved hosts.");
             EnsureStore();
-            if (dispatcher.CheckAccess()) return operation();
+            if (dispatcher.CheckAccess())
+            {
+                Dictionary<string, object> result = operation();
+                AppLock.EnsureAccess(access);
+                return result;
+            }
             var age = Stopwatch.StartNew();
             try
             {
@@ -155,7 +163,10 @@ namespace RelayDesk
                 {
                     if (disposed || age.ElapsedMilliseconds >= 3000) throw new InvalidOperationException("The host-access request expired before RelayDesk processed it.");
                     EnsureStore();
-                    return operation();
+                    AppLock.EnsureAccess(access);
+                    Dictionary<string, object> result = operation();
+                    AppLock.EnsureAccess(access);
+                    return result;
                 }), DispatcherPriority.Background, CancellationToken.None, TimeSpan.FromSeconds(3));
             }
             catch (TimeoutException) { throw new InvalidOperationException("RelayDesk did not process the host-access request in time. Inspect the desktop before retrying."); }

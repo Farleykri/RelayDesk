@@ -21,6 +21,11 @@ using RelayDesk;
 
 namespace RelayDesk
 {
+    internal static class AppLock
+    {
+        internal static string CaptureAccess() { return "isolated-ui-fixture"; }
+        internal static void EnsureAccess(string access) { }
+    }
     internal static class Platform { internal static string DataDirectoryOverride; }
     internal static class BuildVersion { internal const string Current = "2.2.0"; }
     internal static class ProfileEditor

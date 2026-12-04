@@ -62,6 +62,7 @@ namespace RelayDesk
 
         internal void Start()
         {
+            string access = AppLock.CaptureAccess();
             lock (lifecycle)
             {
                 if (disposed)
@@ -69,6 +70,7 @@ namespace RelayDesk
                 if (started)
                     throw new InvalidOperationException("The SSH session has already been started.");
 
+                AppLock.EnsureAccess(access);
                 StartProcess();
                 started = running = true;
 
@@ -79,6 +81,7 @@ namespace RelayDesk
 
         internal void Send(string text)
         {
+            string access = AppLock.CaptureAccess();
             if (text == null)
                 throw new ArgumentNullException("text");
 
@@ -90,6 +93,7 @@ namespace RelayDesk
                     if (!IsRunning)
                         throw new InvalidOperationException("The SSH session is closed.");
 
+                    AppLock.EnsureAccess(access);
                     input.Write(bytes, 0, bytes.Length);
                     input.Flush();
                 }

@@ -152,7 +152,9 @@ namespace RelayDesk
             registration.Text = "Checking saved connection settings...";
             try
             {
+                string access = AppLock.CaptureAccess();
                 McpClientSetupStatus value = await Task.Run(() => McpClientSetup.Inspect(selected));
+                AppLock.EnsureAccess(access);
                 if (!closed && selected == ClientId) ShowStatus(value);
             }
             catch (Exception) { if (!closed) registration.Text = "The client settings could not be checked. Use manual setup or try again after closing its settings editor."; }
@@ -167,14 +169,17 @@ namespace RelayDesk
             registration.Text = "Checking the selected client before connecting...";
             try
             {
+                string access = AppLock.CaptureAccess();
                 McpClientSetupStatus value = await Task.Run(() => McpClientSetup.Inspect(selected));
+                AppLock.EnsureAccess(access);
                 if (closed || selected != ClientId) return;
                 ShowStatus(value);
                 if (!value.CanConfigure || value.Configured && value.PathMatches) return;
                 if (!confirmConnection(value)) { registration.Text = "Connection setup canceled. No settings were changed."; return; }
                 if (closed || selected != ClientId) return;
                 registration.Text = "Saving RelayDesk registration...";
-                McpClientSetupStatus saved = await Task.Run(() => McpClientSetup.Configure(selected, value.Configured));
+                McpClientSetupStatus saved = await Task.Run(() => { AppLock.EnsureAccess(access); return McpClientSetup.Configure(selected, value.Configured); });
+                AppLock.EnsureAccess(access);
                 if (!closed && selected == ClientId) ShowStatus(saved);
             }
             catch (Exception) { if (!closed) registration.Text = "Connection setup could not be completed. Check status before retrying. Existing settings and backup files remain available."; }

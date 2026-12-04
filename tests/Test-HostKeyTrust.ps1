@@ -156,9 +156,9 @@ internal static class HostKeyTrustFixture
 '@ | Set-Content -LiteralPath $source -Encoding UTF8
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
-& (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ `
+& (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /reference:System.Security.dll /target:exe /platform:x64 /langversion:5 /warnaserror+ `
     /reference:System.Web.Extensions.dll "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$framework\System.Xaml.dll" `
-    "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\HostKeyTrust.cs') $source
+    "/out:$binary" (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\HostKeyTrust.cs') $source
 if ($LASTEXITCODE -ne 0) { throw 'Host key trust fixture compilation failed.' }
 & $binary $testRoot
 if ($LASTEXITCODE -ne 0) { throw 'Host key trust checks failed.' }

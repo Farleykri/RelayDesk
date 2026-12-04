@@ -137,7 +137,7 @@ namespace RelayDesk
             };
         }
 
-        private bool CanTypeLocally() { return !closed && terminal.IsRunning && authenticated && !AtPasswordPrompt; }
+        private bool CanTypeLocally() { return !AppLock.IsLocked && !closed && terminal.IsRunning && authenticated && !AtPasswordPrompt; }
         private string KeySequence(string key)
         {
             string value = SessionProtocol.Keys[key];
@@ -238,6 +238,7 @@ namespace RelayDesk
 
         private void ReconnectSession()
         {
+            AppLock.EnsureAccess();
             if (closed) return;
             if (savedConnectionInvalid) throw new InvalidOperationException("The saved host endpoint changed. Close this tab and open the host again from Hosts.");
             ResetHostIdentityCheck();
@@ -354,6 +355,7 @@ namespace RelayDesk
 
         private void ValidateSharedIdentity(object identity)
         {
+            AppLock.EnsureAccess();
             ValidatePersistentGrant();
             if (closed || savedConnectionInvalid || !terminal.IsRunning || !authenticated || sharing == null || identity != shareIdentity || AtPasswordPrompt)
                 throw new InvalidOperationException("The terminal is no longer shared and authenticated.");
@@ -366,6 +368,7 @@ namespace RelayDesk
 
         private void AuthorizeAgentInput(string input, bool pager)
         {
+            string access = AppLock.CaptureAccess();
             if (approvalPending) throw new InvalidOperationException("A local approval is already pending.");
             string mode = profile.AgentCommandMode ?? "full";
             if (mode == "blocked") throw new InvalidOperationException("Agent input is blocked for this host.");
@@ -387,6 +390,7 @@ namespace RelayDesk
                     allowed = ConfirmAgentInput(input);
                 }
                 finally { approvalPending = false; UpdateControls(); }
+                AppLock.EnsureAccess(access);
                 RecordAction("user", "approval", input, allowed ? "approved" : "denied");
                 if (!allowed) throw new InvalidOperationException("The user denied this terminal input.");
             }
@@ -452,10 +456,12 @@ namespace RelayDesk
 
         private Dictionary<string, object> ControlForAgent(object identity, string operation, Dictionary<string, object> arguments)
         {
+            string access = AppLock.CaptureAccess();
             Dictionary<string, object> result = null;
             DateTime submitted = DateTime.UtcNow;
             Dispatcher.Invoke(new Action(delegate
             {
+                AppLock.EnsureAccess(access);
                 if ((DateTime.UtcNow - submitted).TotalSeconds > 3) throw new InvalidOperationException("The terminal did not process the request in time. No input was sent.");
                 DrainOutput();
                 ValidateSharedIdentity(identity);
@@ -541,7 +547,38 @@ namespace RelayDesk
                 }
                 UpdateControls();
             }), DispatcherPriority.Background, CancellationToken.None, TimeSpan.FromSeconds(25));
+            AppLock.EnsureAccess(access);
             return result;
+        }
+
+        internal void OnAppLocked(bool disconnect)
+        {
+            InvalidateHostIdentityCheck();
+            persistentAccessRequested = false;
+            sharingFromPersistent = false;
+            StopSharing("RelayDesk is locked. Agent access was revoked; already-sent commands may still run remotely.");
+            requests.Clear();
+            requestOrder.Clear();
+            agentOutput.Clear();
+            outputOffset = 0;
+            passwordInput.Clear();
+            lineInput.Clear();
+            ClearPendingPassword();
+            rememberPassword.IsChecked = false;
+            if (disconnect)
+            {
+                DetachTerminalCallbacks();
+                terminal.Dispose();
+                authenticated = false;
+                authenticatedPrompt = null;
+            }
+            UpdateControls();
+        }
+
+        internal void OnAppUnlocked()
+        {
+            AppLock.EnsureAccess();
+            UpdateControls();
         }
 
         private string AskText(string title, string label, string initial)

@@ -26,13 +26,15 @@ namespace RelayDesk
 
         internal static string Read(HostProfile profile, string remotePath)
         {
+            string access = AppLock.CaptureAccess();
             ValidateRequest(profile, remotePath);
-            RequireApproval(profile, remotePath, null, null);
-            return WithSftp(profile, client => DecodeText(client.ReadFile(remotePath)));
+            RequireApproval(profile, remotePath, null, null, access);
+            return WithSftp(profile, client => DecodeText(client.ReadFile(remotePath)), access);
         }
 
         internal static string Write(HostProfile profile, string remotePath, string text)
         {
+            string access = AppLock.CaptureAccess();
             ValidateRequest(profile, remotePath);
             if (text == null || text.IndexOf('\0') >= 0 || text.Length > MaxFileBytes)
                 throw new AgentFileException("Supply UTF-8 text of up to 64 KiB without NUL characters.");
@@ -41,12 +43,12 @@ namespace RelayDesk
             catch (EncoderFallbackException) { throw new AgentFileException("The supplied text is not valid Unicode."); }
             if (contents.Length > MaxFileBytes)
                 throw new AgentFileException("The UTF-8 content exceeds 64 KiB.");
-            RequireApproval(profile, remotePath, text, contents);
+            RequireApproval(profile, remotePath, text, contents, access);
             return WithSftp(profile, client =>
             {
                 client.WriteFile(remotePath, contents);
                 return String.Format(CultureInfo.InvariantCulture, "Wrote {0} UTF-8 bytes to {1}.", contents.Length, remotePath);
-            });
+            }, access);
         }
 
         private static void ValidateRequest(HostProfile profile, string path)
@@ -110,22 +112,26 @@ namespace RelayDesk
             return visible.ToString();
         }
 
-        private static void RequireApproval(HostProfile profile, string path, string text, byte[] contents)
+        private static void RequireApproval(HostProfile profile, string path, string text, byte[] contents, string access)
         {
+            AppLock.EnsureAccess(access);
             if (!Environment.UserInteractive)
                 throw new AgentFileException("File access requires an interactive Windows desktop.");
 
             bool approved = false;
             var prompt = new Thread(() =>
             {
-                try { approved = ShowApproval(profile, path, text, contents); }
+                try { AppLock.EnsureAccess(access); approved = ShowApproval(profile, path, text, contents, access); }
                 catch (InvalidOperationException) { }
                 catch (System.ComponentModel.Win32Exception) { }
             });
             prompt.SetApartmentState(ApartmentState.STA);
             prompt.IsBackground = true;
             prompt.Start();
-            if (!prompt.Join(TimeSpan.FromSeconds(48)) || !approved)
+            var wait = Stopwatch.StartNew();
+            while (!prompt.Join(100) && wait.ElapsedMilliseconds < 48000) AppLock.EnsureAccess(access);
+            AppLock.EnsureAccess(access);
+            if (prompt.IsAlive || !approved)
                 throw new AgentFileException("File access was denied or the approval request expired.");
 
             var matches = Platform.LoadProfiles().FindAll(candidate => String.Equals(candidate.Id, profile.Id, StringComparison.OrdinalIgnoreCase));
@@ -141,12 +147,13 @@ namespace RelayDesk
                 current.JumpHost == approved.JumpHost;
         }
 
-        private static bool ShowApproval(HostProfile profile, string path, string text, byte[] contents)
+        private static bool ShowApproval(HostProfile profile, string path, string text, byte[] contents, string access)
         {
             bool write = contents != null;
             string operation = write ? "write" : "read";
             using (var dialog = new Form())
             using (var expiry = new System.Windows.Forms.Timer { Interval = 45000 })
+            using (var accessWatch = new System.Windows.Forms.Timer { Interval = 200 })
             {
                 dialog.Text = "RelayDesk | Approve file " + operation;
                 dialog.StartPosition = FormStartPosition.CenterScreen;
@@ -198,9 +205,17 @@ namespace RelayDesk
                 dialog.Controls.Add(details);
                 dialog.AcceptButton = deny;
                 dialog.CancelButton = deny;
-                dialog.Shown += (sender, args) => { deny.Focus(); expiry.Start(); };
+                dialog.Shown += (sender, args) => { deny.Focus(); expiry.Start(); accessWatch.Start(); };
                 expiry.Tick += (sender, args) => { dialog.DialogResult = DialogResult.Cancel; dialog.Close(); };
-                return dialog.ShowDialog() == DialogResult.OK;
+                accessWatch.Tick += (sender, args) =>
+                {
+                    try { AppLock.EnsureAccess(access); }
+                    catch (InvalidOperationException) { dialog.DialogResult = DialogResult.Cancel; dialog.Close(); }
+                };
+                AppLock.EnsureAccess(access);
+                bool approved = dialog.ShowDialog() == DialogResult.OK;
+                AppLock.EnsureAccess(access);
+                return approved;
             }
         }
 
@@ -227,8 +242,9 @@ namespace RelayDesk
             return arguments;
         }
 
-        private static string WithSftp(HostProfile profile, Func<SftpClient, string> operation)
+        private static string WithSftp(HostProfile profile, Func<SftpClient, string> operation, string access)
         {
+            AppLock.EnsureAccess(access);
             List<string> arguments = SftpArguments(profile);
             var start = new ProcessStartInfo(Platform.RequireOpenSsh("ssh.exe"),
                 String.Join(" ", arguments.Select(Platform.QuoteArgument)))
@@ -236,6 +252,7 @@ namespace RelayDesk
                 UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true
             };
+            AppLock.EnsureAccess(access);
             using (var process = Process.Start(start))
             {
                 if (process == null)
@@ -244,12 +261,19 @@ namespace RelayDesk
                 Task.Run(() => Drain(errors));
                 bool connected = false;
                 using (var timeout = new System.Threading.Timer(state => Terminate(process), null, 20000, Timeout.Infinite))
+                using (var accessWatch = new System.Threading.Timer(state =>
+                {
+                    try { AppLock.EnsureAccess(access); }
+                    catch (InvalidOperationException) { Terminate(process); }
+                }, null, 200, 200))
                 {
                     try
                     {
-                        var client = new SftpClient(process.StandardOutput.BaseStream, process.StandardInput.BaseStream);
+                        var client = new SftpClient(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, access);
                         connected = true;
-                        return operation(client);
+                        string result = operation(client);
+                        AppLock.EnsureAccess(access);
+                        return result;
                     }
                     catch (IOException error)
                     {
@@ -294,10 +318,16 @@ namespace RelayDesk
         private readonly HashSet<string> extensions = new HashSet<string>(StringComparer.Ordinal);
         private readonly Stream fromServer;
         private readonly Stream toServer;
+        private readonly string accessEpoch;
         private uint lastId;
 
         internal SftpClient(Stream fromServer, Stream toServer)
+            : this(fromServer, toServer, AppLock.CaptureAccess()) { }
+
+        internal SftpClient(Stream fromServer, Stream toServer, string access)
         {
+            accessEpoch = access;
+            AppLock.EnsureAccess(accessEpoch);
             this.fromServer = fromServer;
             this.toServer = toServer;
             Send(Init, null, packet => WriteUInt(packet, 3));
@@ -516,6 +546,7 @@ namespace RelayDesk
         {
             try { RequireSuccess(Close, packet => WriteBytes(packet, handle)); }
             catch (IOException) { }
+            catch (InvalidOperationException) { }
         }
 
         private void RequireSuccess(byte request, Action<Stream> fill)
@@ -545,6 +576,7 @@ namespace RelayDesk
 
         private void Send(byte type, uint? id, Action<Stream> fill)
         {
+            AppLock.EnsureAccess(accessEpoch);
             using (var packet = new MemoryStream())
             {
                 packet.WriteByte(type);
@@ -559,10 +591,13 @@ namespace RelayDesk
 
         private MemoryStream Receive()
         {
+            AppLock.EnsureAccess(accessEpoch);
             uint length = ReadUInt(fromServer);
             if (length == 0 || length > 262144)
                 throw new AgentFileException("The SFTP server sent an invalid packet length.");
-            return new MemoryStream(ReadExact(fromServer, (int)length), false);
+            byte[] bytes = ReadExact(fromServer, (int)length);
+            AppLock.EnsureAccess(accessEpoch);
+            return new MemoryStream(bytes, false);
         }
 
         private static byte[] ReadExact(Stream stream, int length)

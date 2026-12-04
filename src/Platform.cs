@@ -295,12 +295,14 @@ namespace RelayDesk
 
         public static void StartTerminal()
         {
+            AppLock.EnsureAccess();
             string powerShell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
             StartConsole(RequireExecutable(powerShell, "Windows PowerShell"), "PowerShell", new string[0]);
         }
 
         public static void StartSsh(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             if (HasPuttyLink(profile))
             {
                 GetAddress(profile);
@@ -314,6 +316,7 @@ namespace RelayDesk
 
         public static void StartSftp(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             if (HasPuttyLink(profile))
             {
                 GetAddress(profile);
@@ -345,6 +348,7 @@ namespace RelayDesk
 
         public static void StartPutty(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             string address = GetAddress(profile);
             string executable = RequirePutty("putty.exe");
             if (HasPuttyLink(profile))
@@ -389,6 +393,7 @@ namespace RelayDesk
 
         public static bool CheckTcp(HostProfile profile, int timeoutMilliseconds = 2500)
         {
+            string access = AppLock.CaptureAccess();
             string address = GetAddress(profile);
             if (timeoutMilliseconds < 1 || timeoutMilliseconds > 60000)
                 throw new ArgumentOutOfRangeException("timeoutMilliseconds");
@@ -412,6 +417,7 @@ namespace RelayDesk
                         if (!wait.WaitOne(timeoutMilliseconds))
                             return false;
                         socket.EndConnect(connection);
+                        AppLock.EnsureAccess(access);
                         return socket.Connected;
                     }
                 }
@@ -787,6 +793,7 @@ namespace RelayDesk
 
         private static void StartProcess(string executable, IEnumerable<string> arguments)
         {
+            string access = AppLock.CaptureAccess();
             var quoted = new List<string>();
             foreach (string argument in arguments)
                 quoted.Add(QuoteArgument(argument));
@@ -799,6 +806,7 @@ namespace RelayDesk
                 WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
             };
 
+            AppLock.EnsureAccess(access);
             using (Process child = Process.Start(startInfo))
             {
                 if (child == null)

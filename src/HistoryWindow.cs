@@ -38,6 +38,7 @@ namespace RelayDesk
 
         internal HistoryWindow(HostProfile profile)
         {
+            AppLock.EnsureAccess();
             this.profile = profile;
             hostId = profile == null ? null : profile.Id;
             Title = (profile == null ? "All hosts" : profile.Name) + " · History";
