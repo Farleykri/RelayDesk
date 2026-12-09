@@ -10,6 +10,7 @@ $source = Join-Path $testRoot 'SessionControlsFixture.cs'
 $binary = Join-Path $testRoot 'SessionControlsFixture.exe'
 @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -57,7 +58,7 @@ internal static class SessionControlsFixture
         internal object Identity;
         private FileStream input;
         private string inputPath;
-        internal Session(string mode, string device)
+        internal Session(string mode, string device, string initialOutput = "5420.1 # ", bool share = true)
         {
             object profile = Activator.CreateInstance(app.GetType("RelayDesk.HostProfile"));
             Action<string, object> property = (name, value) => profile.GetType().GetProperty(name).SetValue(profile, value, null);
@@ -67,8 +68,12 @@ internal static class SessionControlsFixture
             inputPath = Path.Combine(root, Guid.NewGuid().ToString("N") + ".input");
             input = new FileStream(inputPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
             Set(Terminal, "input", input); Set(Terminal, "running", true);
-            Feed("5420.1 # "); Call(Window, "ToggleSharing"); Identity = Field(Window, "shareIdentity");
-            Assert(Identity != null, "Fixture could not share the authenticated terminal.");
+            Feed(initialOutput);
+            if (share)
+            {
+                Call(Window, "ToggleSharing"); Identity = Field(Window, "shareIdentity");
+                Assert(Identity != null, "Fixture could not share the authenticated terminal.");
+            }
         }
         internal void Feed(string value) { Call(Window, "QueueOutput", value); Call(Window, "DrainOutput"); }
         internal object Profile { get { return Field(Window, "profile"); } }
@@ -114,8 +119,9 @@ internal static class SessionControlsFixture
         }));
         try
         {
-            TestProtocol(); TestAsyncAndCancel(); TestKeysAndOutput(); TestPoliciesAndTakeover(); TestCursorAddressedCompletion();
+            TestProtocol(); TestApostrophePrompt(); TestAsyncAndCancel(); TestKeysAndOutput(); TestPoliciesAndTakeover(); TestCursorAddressedCompletion();
             TestSavedHostChanges(); TestInputFreshness(); TestQueuedOutputAndDeadline(); TestTruncationAndSnapshot(); TestApprovalDisclosure(); TestApprovalContext();
+            TestRequiredRecording();
             Console.WriteLine("RelayDesk session controls, input freshness, policy revocation, approval disclosure, truncation and snapshot completeness checks passed.");
             return 0;
         }
@@ -158,6 +164,31 @@ internal static class SessionControlsFixture
             session.Control("cancel", Args());
             var canceled = session.Control("request", Args("requestId", next["requestId"]));
             Assert((string)canceled["state"] == "canceled" && session.Sent.EndsWith("\u0003", StringComparison.Ordinal), "Cancel did not send Ctrl+C and retain canceled request state.");
+        }
+    }
+    private static void TestApostrophePrompt()
+    {
+        using (var session = new Session("full", "auto", "", false))
+        {
+            var line = (TextBox)Field(session.Window, "lineInput");
+            foreach (string text in new[] { "Welcome to Tester's Lab AP", "Tester's Lab AP# still loading", "Tester's Lab AP: waiting for login" })
+            {
+                session.Feed(text);
+                Assert(!(bool)Field(session.Window, "authenticated") && !line.IsEnabled && !(bool)Call(session.Window, "CanTypeLocally"), "Apostrophe-containing banner text enabled terminal input: " + text);
+                session.Feed("\r\n");
+            }
+            session.Feed("Tester's Lab AP# ");
+            Assert((bool)Field(session.Window, "authenticated") && line.IsEnabled && (bool)Call(session.Window, "CanTypeLocally"), "An apostrophe in the SSH prompt left login or local input disabled.");
+            line.Text = "show version"; Call(session.Window, "SendLine");
+            Assert(session.Sent == "show version\r" && line.Text.Length == 0 && (bool)Field(session.Window, "inputPending"), "The apostrophe prompt could not send a manual command.");
+            session.Feed("show version\r\nsynthetic AP version\r\nTester's Lab AP# ");
+            Assert(!(bool)Field(session.Window, "inputPending") && line.IsEnabled, "The apostrophe prompt did not acknowledge the manual command response.");
+            Call(session.Window, "ToggleSharing"); session.Identity = Field(session.Window, "shareIdentity");
+            Assert(session.Identity != null && (string)session.Control("inspect", Args())["state"] == "prompt", "The apostrophe prompt did not become ready after a manual command.");
+            var started = session.Control("start", Args("command", "show system"));
+            session.Feed("show system\r\nsynthetic system result\r\nTester's Lab AP(config-user's)# ");
+            var complete = session.Control("request", Args("requestId", started["requestId"]));
+            Assert((string)complete["state"] == "complete" && ((string)complete["output"]).Contains("synthetic system result"), "An apostrophe in the prompt mode label prevented command completion.");
         }
     }
     private static void TestKeysAndOutput()
@@ -424,6 +455,111 @@ internal static class SessionControlsFixture
             }
             finally { inspectDialog = null; }
         }
+    }
+    private static void TestRequiredRecording()
+    {
+        string data = Path.Combine(root, "required-recording"); Directory.CreateDirectory(data);
+        var platform = app.GetType("RelayDesk.Platform").GetProperty("DataDirectoryOverride");
+        Type history = app.GetType("RelayDesk.LocalHistory");
+        Action<bool> saveSettings = required =>
+        {
+            object settings = Activator.CreateInstance(app.GetType("RelayDesk.HistorySettings"));
+            Change(settings, "RequireWorkingLogging", required);
+            history.GetMethod("SaveSettings", StaticFlags).Invoke(null, new[] { settings });
+        };
+        platform.SetValue(null, data, null);
+        try
+        {
+            saveSettings(false);
+            using (var session = new Session("full", "auto"))
+            {
+                Action restore = BlockAuditFile(data);
+                try
+                {
+                    session.Control("start", Args("command", "show version"));
+                    Assert(session.Sent == "show version\r" && !String.IsNullOrEmpty((string)Field(session.Window, "auditWarning")), "Optional logging stopped best-effort input or concealed its write failure.");
+                }
+                finally { restore(); }
+            }
+            saveSettings(true);
+            using (var session = new Session("full", "auto"))
+            {
+                Reject(() => session.Control("start", Args("command", "show version")), "Required logging accepted a command while recording was off.");
+                Reject(() => session.Control("text", Args("text", "x")), "Required logging accepted text while recording was off.");
+                Reject(() => session.Control("key", Args("key", "Tab")), "Required logging accepted a key while recording was off.");
+                Reject(() => session.Control("cancel", Args()), "Required logging accepted cancellation input while recording was off.");
+                Assert(session.Sent.Length == 0, "Recording-off rejection wrote terminal bytes.");
+            }
+            using (var session = new Session("approve", "auto"))
+            {
+                ((CheckBox)Field(session.Window, "recordSession")).IsChecked = true;
+                session.ShowHidden();
+                inspectDialog = dialog => { if (dialog.Title == "RelayDesk command approval") { dialog.Opacity = 0; dialog.ShowInTaskbar = false; dialog.Dispatcher.BeginInvoke(new Action(() => dialog.DialogResult = true), DispatcherPriority.Background); } };
+                try
+                {
+                    var request = session.Control("start", Args("command", "show version"));
+                    session.Feed("show version\r\ncorrelated output\r\n5420.2 # ");
+                    var kinds = new HashSet<string>();
+                    var records = (IEnumerable)history.GetMethod("ReadSession", StaticFlags).Invoke(null, new[] { Field(session.Window, "localSessionId") });
+                    foreach (object entry in records)
+                        if ((string)entry.GetType().GetProperty("RequestId").GetValue(entry, null) == (string)request["requestId"])
+                            kinds.Add((string)entry.GetType().GetProperty("Kind").GetValue(entry, null));
+                    Assert(kinds.Contains("command") && kinds.Contains("approval") && kinds.Contains("result") && kinds.Contains("output"), "Command, approval, result and output did not share one request ID.");
+                }
+                finally { inspectDialog = null; }
+            }
+            using (var session = new Session("full", "auto"))
+            {
+                ((CheckBox)Field(session.Window, "recordSession")).IsChecked = true;
+                Action restore = BlockAuditFile(data);
+                try
+                {
+                    Reject(() => session.Control("start", Args("command", "show version")), "Required logging dispatched a command when its audit write failed.");
+                    Assert(session.Sent.Length == 0 && !String.IsNullOrEmpty((string)Field(session.Window, "auditWarning")), "A failed required audit wrote bytes or omitted its warning.");
+                }
+                finally { restore(); }
+                Reject(() => session.Control("start", Args("command", "show version")), "Repairing storage silently resumed agent input without local retry.");
+                Call(session.Window, "RetryRecording");
+                session.Control("start", Args("command", "show version"));
+                restore = BlockAuditFile(data);
+                try { session.Feed("show version\r\noutput-write-failure\r\n5420.2 # "); }
+                finally { restore(); }
+                string sent = session.Sent;
+                Assert(!String.IsNullOrEmpty((string)Field(session.Window, "auditWarning")), "Output recording failure was hidden.");
+                Reject(() => session.Control("start", Args("command", "show ports")), "Output failure did not pause future commands.");
+                Reject(() => session.Control("text", Args("text", "x")), "Output failure did not pause interactive text.");
+                Reject(() => session.Control("key", Args("key", "Tab")), "Output failure did not pause interactive keys.");
+                Reject(() => session.Control("cancel", Args()), "Output failure did not pause cancellation input.");
+                Assert(session.Sent == sent, "Paused agent input wrote terminal bytes.");
+                Call(session.Window, "RetryRecording");
+                session.Control("start", Args("command", "show ports"));
+                Assert(session.Sent == sent + "show ports\r" && Field(session.Window, "auditWarning") == null, "Local retry did not resume new input after repair.");
+                session.Feed("show ports\r\ndone\r\n5420.3 # ");
+            }
+            using (var session = new Session("full", "auto"))
+            {
+                ((CheckBox)Field(session.Window, "recordSession")).IsChecked = true;
+                string settingsPath = Path.Combine(data, "history", "settings.protected"); byte[] settings = File.ReadAllBytes(settingsPath);
+                try
+                {
+                    File.WriteAllText(settingsPath, "corrupt fixture settings");
+                    Reject(() => session.Control("start", Args("command", "show version")), "Unreadable recording policy allowed a command.");
+                    Reject(() => session.Control("text", Args("text", "x")), "Unreadable recording policy allowed text.");
+                    Reject(() => session.Control("key", Args("key", "Tab")), "Unreadable recording policy allowed a key.");
+                    Reject(() => session.Control("cancel", Args()), "Unreadable recording policy allowed cancellation input.");
+                    Assert(session.Sent.Length == 0, "Unreadable policy rejection wrote terminal bytes.");
+                }
+                finally { File.WriteAllBytes(settingsPath, settings); }
+            }
+        }
+        finally { inspectDialog = null; platform.SetValue(null, root, null); }
+    }
+    private static Action BlockAuditFile(string data)
+    {
+        string path = Path.Combine(data, "history", DateTime.UtcNow.ToString("yyyyMMdd") + ".jsonl");
+        string backup = path + ".fixture-backup";
+        File.Move(path, backup); Directory.CreateDirectory(path);
+        return delegate { Directory.Delete(path); File.Move(backup, path); };
     }
 }
 '@ | Set-Content -LiteralPath $source -Encoding UTF8

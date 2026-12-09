@@ -19,11 +19,13 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using RelayDesk;
 
 internal static class HostKeyTrustFixture
 {
-    private static void Assert(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
+    private static int assertions;
+    private static void Assert(bool condition, string message) { assertions++; if (!condition) throw new InvalidOperationException(message); }
     private static void Reject(Action action, string message)
     {
         bool rejected = false;
@@ -61,11 +63,34 @@ internal static class HostKeyTrustFixture
         }
         return null;
     }
+    private static bool? ClickDialog(HostKeyTrustWindow dialog, bool accept)
+    {
+        dialog.ShowInTaskbar = false; dialog.WindowStartupLocation = WindowStartupLocation.Manual; dialog.Left = -10000; dialog.Top = -10000;
+        var deadline = Stopwatch.StartNew();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+        timer.Tick += delegate
+        {
+            if (deadline.ElapsedMilliseconds > 12000) throw new InvalidOperationException("Host-key dialog did not finish its isolated operation.");
+            if (!(bool)typeof(HostKeyTrustWindow).GetField("enrolling", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog)) { timer.Stop(); dialog.Close(); }
+        };
+        dialog.Loaded += delegate
+        {
+            var button = (Button)Find(dialog, accept ? "TrustHostKeyButton" : "CloseHostKeyButton");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!accept) return;
+            Assert(!button.IsEnabled && !((Button)Find(dialog, "ScanHostKeyButton")).IsEnabled && !((ComboBox)Find(dialog, "HostKeyCandidates")).IsEnabled, "Acceptance did not disable changes while the commit was busy.");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            timer.Start();
+        };
+        try { return dialog.ShowDialog(); }
+        finally { timer.Stop(); }
+    }
     [STAThread]
     public static int Main(string[] args)
     {
         if (args.Length > 0 && args[0] == "--cancel-fixture") { Thread.Sleep(5000); return 0; }
         string root = args[0];
+        Platform.DataDirectoryOverride = Path.Combine(root, "app-data");
         var host = new HostProfile { Name = "fixture", Address = "fixture.example.test", Port = 22 };
         HostKeyCandidate key = Candidate(host, 1);
         using (SHA256 sha = SHA256.Create()) Assert(key.Fingerprint == "SHA256:" + Convert.ToBase64String(sha.ComputeHash(EdKey(1))).TrimEnd('='), "The locally calculated SHA256 fingerprint is wrong.");
@@ -113,9 +138,20 @@ internal static class HostKeyTrustFixture
         string aliases = Path.Combine(root, "aliases-known_hosts");
         File.WriteAllText(aliases, "alias.example.test,fixture.example.test " + key.Algorithm + " " + key.PublicKey + "\n", new UTF8Encoding(false));
         Assert(HostKeyTrust.InspectExisting(host, aliases).HasMatchingEntries && !HostKeyTrust.Trust(host, key, key.Fingerprint, aliases), "An existing alias list was ignored.");
+        byte[] aliasBytes = File.ReadAllBytes(aliases);
+        Reject(() => HostKeyTrust.Trust(host, changed, changed.Fingerprint, aliases), "A changed key bypassed an existing alias identity.");
+        Assert(aliasBytes.SequenceEqual(File.ReadAllBytes(aliases)), "Refusing an alias conflict changed known_hosts.");
         string wildcard = Path.Combine(root, "wildcard-known_hosts");
         File.WriteAllText(wildcard, "*.example.test " + key.Algorithm + " " + key.PublicKey + "\n", new UTF8Encoding(false));
         Assert(HostKeyTrust.InspectExisting(host, wildcard).HasMatchingEntries && !HostKeyTrust.Trust(host, key, key.Fingerprint, wildcard), "A matching wildcard identity was ignored.");
+        byte[] wildcardBytes = File.ReadAllBytes(wildcard);
+        Reject(() => HostKeyTrust.Trust(host, changed, changed.Fingerprint, wildcard), "A changed key bypassed an existing wildcard identity.");
+        Assert(wildcardBytes.SequenceEqual(File.ReadAllBytes(wildcard)), "Refusing a wildcard conflict changed known_hosts.");
+        string malformed = Path.Combine(root, "malformed-known_hosts");
+        File.WriteAllText(malformed, key.HostToken + " ssh-ed25519 !!!!\n", new UTF8Encoding(false));
+        byte[] malformedBytes = File.ReadAllBytes(malformed);
+        Reject(() => HostKeyTrust.Trust(host, key, key.Fingerprint, malformed), "A malformed existing host identity was bypassed.");
+        Assert(malformedBytes.SequenceEqual(File.ReadAllBytes(malformed)), "Refusing a malformed identity changed known_hosts.");
         string hashed = Path.Combine(root, "hashed-known_hosts");
         File.WriteAllText(hashed, key.KnownHostsLine + "\n", new UTF8Encoding(false)); HashKnownHosts(hashed);
         Assert(File.ReadAllText(hashed).StartsWith("|1|", StringComparison.Ordinal), "The isolated host fixture was not hashed.");
@@ -137,19 +173,41 @@ internal static class HostKeyTrustFixture
             catch (TargetInvocationException error) { aborted = error.InnerException is OperationCanceledException; }
             Assert(aborted && clock.ElapsedMilliseconds < 2500, "Cancel did not terminate the bounded host-key tool promptly.");
         }
-        var dialog = new HostKeyTrustWindow(host, false);
-        var expected = (TextBox)Find(dialog, "ExpectedHostFingerprint");
+        string rejectedPath = Path.Combine(root, "ui-rejected-known_hosts");
+        var dialog = new HostKeyTrustWindow(host, false, rejectedPath);
         var enroll = (Button)Find(dialog, "TrustHostKeyButton");
         var offered = (ComboBox)Find(dialog, "HostKeyCandidates");
-        Assert(expected.Text.Length == 0 && !enroll.IsEnabled && ((Button)Find(dialog, "CloseHostKeyButton")).IsCancel, "The verification UI prefilled independent trust, enabled blind enrollment, or omitted explicit cancellation.");
+        var reject = (Button)Find(dialog, "CloseHostKeyButton");
+        Assert(Find(dialog, "ExpectedHostFingerprint") == null && !enroll.IsEnabled && !enroll.IsDefault && reject.IsCancel && (string)enroll.Content == "Accept key" && (string)reject.Content == "Reject", "The first-use UI requires re-entry, permits default acceptance, or omits explicit rejection.");
         dialog.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
         Assert(!(bool)typeof(HostKeyTrustWindow).GetField("scanStarted", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(dialog), "Optional scan-on-load false still started a network scan.");
+        offered.ItemsSource = new[] { forged }; offered.SelectedIndex = 0;
+        Assert(!enroll.IsEnabled, "A candidate for another endpoint enabled acceptance.");
+        enroll.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(!File.Exists(rejectedPath), "An invalid disabled candidate wrote trust when clicked programmatically.");
+        offered.ItemsSource = new[] { new HostKeyCandidate(key.HostToken, key.Algorithm, "!!!!", key.Fingerprint) }; offered.SelectedIndex = 0;
+        Assert(!enroll.IsEnabled, "A malformed selected key enabled acceptance.");
         offered.ItemsSource = new[] { key }; offered.SelectedIndex = 0;
-        Assert(!enroll.IsEnabled && expected.Text.Length == 0, "Selecting a network offer filled its own supposedly independent fingerprint.");
-        expected.Text = "SHA256:wrong"; Assert(!enroll.IsEnabled, "A mismatched independent fingerprint enabled enrollment.");
-        expected.Text = key.Fingerprint; Assert(enroll.IsEnabled, "An exactly compared fingerprint did not permit an explicit enrollment click.");
-        dialog.Close();
-        Console.WriteLine("RelayDesk host-key identity, trust preservation, cancellation and explicit-fingerprint UI checks passed.");
+        string details = ((TextBox)Find(dialog, "HostKeyDetails")).Text;
+        Assert(enroll.IsEnabled && !File.Exists(rejectedPath), "Selecting a valid offer failed to enable explicit acceptance or enrolled it automatically.");
+        Assert(details.Contains(key.HostToken) && details.Contains("SSH port: 22") && details.Contains(key.Algorithm) && details.Contains(key.Fingerprint), "The endpoint, algorithm and SHA fingerprint were not all visible for acceptance.");
+        Assert(ClickDialog(dialog, false) != true && !File.Exists(rejectedPath), "Reject enrolled the offered host key.");
+        string acceptedPath = Path.Combine(root, "ui-accepted-known_hosts");
+        var accepted = new HostKeyTrustWindow(host, false, acceptedPath);
+        var choices = (ComboBox)Find(accepted, "HostKeyCandidates"); choices.ItemsSource = new[] { key, changed }; choices.SelectedIndex = 1;
+        int acceptedEvents = 0; accepted.KeyTrusted += delegate { acceptedEvents++; };
+        Assert(!File.Exists(acceptedPath), "Selecting the second offer automatically wrote trust.");
+        Assert(ClickDialog(accepted, true) == true && acceptedEvents == 1, "Explicit acceptance did not complete exactly once.");
+        Assert(File.ReadAllText(acceptedPath).Trim() == changed.KnownHostsLine && HostKeyTrust.InspectExisting(host, acceptedPath).HasMatchingEntries, "Accept did not save exactly the selected offered key for OpenSSH.");
+        Assert(!((TextBlock)Find(accepted, "HostKeyTrustStatus")).Text.Contains("independently verified"), "First-use acceptance falsely claimed independent fingerprint verification.");
+        string racedPath = Path.Combine(root, "ui-raced-known_hosts");
+        var raced = new HostKeyTrustWindow(host, false, racedPath);
+        choices = (ComboBox)Find(raced, "HostKeyCandidates"); choices.ItemsSource = new[] { key }; choices.SelectedIndex = 0;
+        File.WriteAllText(racedPath, changed.KnownHostsLine + "\n", new UTF8Encoding(false));
+        byte[] racedOriginal = File.ReadAllBytes(racedPath); int racedEvents = 0; raced.KeyTrusted += delegate { racedEvents++; };
+        Assert(ClickDialog(raced, true) != true && racedEvents == 0, "Accept bypassed a changed key saved after selection.");
+        Assert(racedOriginal.SequenceEqual(File.ReadAllBytes(racedPath)) && ((TextBlock)Find(raced, "HostKeyTrustStatus")).Text.Contains("Changed host keys"), "A changed-key race was not reported or modified existing trust.");
+        Console.WriteLine("RelayDesk host-key identity, trust preservation, cancellation and Accept/Reject UI checks passed: " + assertions + " assertions.");
         return 0;
     }
 }

@@ -68,6 +68,27 @@ internal static class AgentFilesSmoke
         Check((bool)same.Invoke(null, new object[] { changed, approved }), "An unchanged approved route was rejected.");
         changed.JumpHost = "other@different.example.invalid:2222";
         Check(!(bool)same.Invoke(null, new object[] { changed, approved }), "A changed jump route retained a prior file approval.");
+        changed = Platform.CopyProfile(approved); changed.AutoConfigSnapshots = true; changed.ConfigSnapshotCommand = "show configuration";
+        Check(!(bool)same.Invoke(null, new object[] { changed, approved }), "Enabling automatic snapshots retained a prior file approval.");
+        string previousData = Platform.DataDirectoryOverride;
+        string policyData = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(typeof(AgentFilesSmoke).Assembly.Location), "recording-policy");
+        try
+        {
+            Platform.DataDirectoryOverride = policyData;
+            var policy = typeof(AgentFiles).GetMethod("ValidateRecordingPolicy", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            policy.Invoke(null, new object[] { approved, true });
+            LocalHistory.SaveSettings(new HistorySettings { RequireWorkingLogging = true });
+            bool denied = false;
+            try { policy.Invoke(null, new object[] { approved, true }); }
+            catch (System.Reflection.TargetInvocationException error) { denied = error.InnerException is AgentFileException; }
+            Check(denied, "Required logging did not block a direct file write after approval.");
+            LocalHistory.SaveSettings(new HistorySettings());
+            denied = false;
+            try { policy.Invoke(null, new object[] { changed, true }); }
+            catch (System.Reflection.TargetInvocationException error) { denied = error.InnerException is AgentFileException; }
+            Check(denied, "Automatic snapshots did not block a direct file write after approval.");
+        }
+        finally { Platform.DataDirectoryOverride = previousData; }
         approved.JumpHost = "jump@bastion.example.invalid;whoami";
         try { AgentFiles.SftpArguments(approved); }
         catch (ArgumentException) { return; }
@@ -252,7 +273,7 @@ internal static class AgentFilesSmoke
 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /reference:System.Security.dll /target:exe /r:System.Web.Extensions.dll /r:System.Windows.Forms.dll /r:System.Drawing.dll "/out:$binary" `
-    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\AgentFiles.cs') $source
+    (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') (Join-Path $project 'src\LocalHistory.cs') (Join-Path $project 'src\AgentFiles.cs') $source
 if ($LASTEXITCODE -ne 0) { throw 'Agent file smoke test compilation failed.' }
 & $binary
 if ($LASTEXITCODE -ne 0) { throw 'Agent file protocol smoke test failed.' }

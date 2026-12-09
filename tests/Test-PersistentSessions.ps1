@@ -31,6 +31,8 @@ namespace RelayDesk
         internal event Action Exited;
         internal bool IsRunning { get; private set; }
         internal SshTerminal(HostProfile profile) { Instances++; }
+        internal static SshTerminal CreateLocalShell(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
+        internal static string LocalShellExecutable(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
         internal void Start() { IsRunning = true; }
         internal void Send(string value)
         {
@@ -399,7 +401,7 @@ $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
 $desktopSources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File | Where-Object { $_.Name -notin 'SshTerminal.cs', 'Mcp.cs', 'AgentFiles.cs' } | ForEach-Object FullName)
 & (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:PersistentSessionsFixture `
-    /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$framework\System.Xaml.dll" `
+    /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:System.Data.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$framework\System.Xaml.dll" `
     "/out:$binary" @desktopSources $source
 if ($LASTEXITCODE -ne 0) { throw 'Persistent session fixture compilation failed.' }
 & $binary $testRoot

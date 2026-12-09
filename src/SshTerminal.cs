@@ -21,7 +21,10 @@ namespace RelayDesk
         private readonly object inputLock = new object();
         private readonly string executable;
         private readonly string commandLine;
+        private readonly bool localShell;
         private SafeWaitHandle process;
+        private SafeWaitHandle localJob;
+        private SafeWaitHandle localStartupThread;
         private FileStream input;
         private FileStream output;
         private IntPtr console;
@@ -53,6 +56,30 @@ namespace RelayDesk
             if (profile.AutoSignIn)
                 arguments.InsertRange(1, new[] { "-oPreferredAuthentications=publickey,password,keyboard-interactive" });
             commandLine = String.Join(" ", arguments.ConvertAll(Platform.QuoteArgument));
+        }
+
+        private SshTerminal(string shellKind)
+        {
+            localShell = true;
+            executable = LocalShellExecutable(shellKind);
+            commandLine = Platform.QuoteArgument(executable) + (shellKind == "cmd" ? " /D" : " -NoLogo -NoProfile");
+        }
+
+        internal static SshTerminal CreateLocalShell(string shellKind)
+        {
+            AppLock.EnsureAccess();
+            return new SshTerminal(shellKind);
+        }
+
+        internal static string LocalShellExecutable(string shellKind)
+        {
+            string path;
+            if (shellKind == "powershell") path = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+            else if (shellKind == "cmd") path = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+            else if (shellKind == "pwsh") path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PowerShell", "7", "pwsh.exe");
+            else throw new ArgumentException("Choose Windows PowerShell, installed PowerShell 7, or Command Prompt.");
+            if (!File.Exists(path)) throw new FileNotFoundException("The selected local shell is not installed at its standard location.", path);
+            return path;
         }
 
         internal bool IsRunning
@@ -113,6 +140,7 @@ namespace RelayDesk
 
                 disposed = true;
                 StopProcess();
+                if (localJob != null) { localJob.Dispose(); localJob = null; }
             }
         }
 
@@ -138,6 +166,15 @@ namespace RelayDesk
                     Marshal.ThrowExceptionForHR(result);
 
                 process = CreateSshProcess();
+                if (localShell)
+                {
+                    localJob = CreateJobObject(IntPtr.Zero, null);
+                    var limits = new JobExtendedLimits(); limits.Basic.LimitFlags = 0x00002000;
+                    if (localJob.IsInvalid || !SetInformationJobObject(localJob, 9, ref limits, (uint)Marshal.SizeOf(typeof(JobExtendedLimits))) ||
+                        !AssignProcessToJobObject(localJob, process)) throw new Win32Exception();
+                    if (ResumeThread(localStartupThread) == 0xffffffff) throw new Win32Exception();
+                    localStartupThread.Dispose(); localStartupThread = null;
+                }
             }
             catch (EntryPointNotFoundException)
             {
@@ -183,10 +220,11 @@ namespace RelayDesk
                 string directory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
                 ProcessInformation child;
                 if (!CreateProcess(executable, mutableCommandLine, IntPtr.Zero, IntPtr.Zero, false,
-                    ExtendedStartupInfoPresent, IntPtr.Zero, directory, ref startup, out child))
+                    ExtendedStartupInfoPresent | (localShell ? 0x00000004 : 0), IntPtr.Zero, directory, ref startup, out child))
                     throw new Win32Exception();
 
-                CloseHandle(child.Thread);
+                if (localShell) localStartupThread = new SafeWaitHandle(child.Thread, true);
+                else CloseHandle(child.Thread);
                 return new SafeWaitHandle(child.Process, true);
             }
             finally
@@ -199,6 +237,9 @@ namespace RelayDesk
 
         private void CloseFailedStart()
         {
+            if (localJob != null) { localJob.Dispose(); localJob = null; }
+            if (process != null) { TerminateProcess(process, 1); process.Dispose(); process = null; }
+            if (localStartupThread != null) { localStartupThread.Dispose(); localStartupThread = null; }
             if (input != null) input.Dispose();
             if (output != null) output.Dispose();
             if (console != IntPtr.Zero)
@@ -257,6 +298,7 @@ namespace RelayDesk
             {
                 running = false;
                 process.Dispose();
+                if (localJob != null) { localJob.Dispose(); localJob = null; }
             }
 
             // Older Windows versions can block here until the other thread drains the pipe.
@@ -274,6 +316,42 @@ namespace RelayDesk
                 if (callback != null)
                     callback();
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobBasicLimits
+        {
+            internal long PerProcessUserTimeLimit;
+            internal long PerJobUserTimeLimit;
+            internal uint LimitFlags;
+            internal UIntPtr MinimumWorkingSetSize;
+            internal UIntPtr MaximumWorkingSetSize;
+            internal uint ActiveProcessLimit;
+            internal UIntPtr Affinity;
+            internal uint PriorityClass;
+            internal uint SchedulingClass;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobIoCounters
+        {
+            internal ulong ReadOperationCount;
+            internal ulong WriteOperationCount;
+            internal ulong OtherOperationCount;
+            internal ulong ReadTransferCount;
+            internal ulong WriteTransferCount;
+            internal ulong OtherTransferCount;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct JobExtendedLimits
+        {
+            internal JobBasicLimits Basic;
+            internal JobIoCounters Io;
+            internal UIntPtr ProcessMemoryLimit;
+            internal UIntPtr JobMemoryLimit;
+            internal UIntPtr PeakProcessMemoryUsed;
+            internal UIntPtr PeakJobMemoryUsed;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -327,6 +405,18 @@ namespace RelayDesk
             internal int ProcessId;
             internal int ThreadId;
         }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint ResumeThread(SafeWaitHandle thread);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern SafeWaitHandle CreateJobObject(IntPtr attributes, string name);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetInformationJobObject(SafeWaitHandle job, int informationClass, ref JobExtendedLimits information, uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool AssignProcessToJobObject(SafeWaitHandle job, SafeWaitHandle process);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CreatePipe(out SafeFileHandle read, out SafeFileHandle write, IntPtr security, int size);

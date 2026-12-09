@@ -33,8 +33,8 @@ namespace RelayDesk
         private static readonly Brush BorderColor = ColorBrush(65, 86, 103);
         private static readonly FontFamily Monospaced = new FontFamily("Consolas");
 
-        private static readonly Regex PromptPattern = new Regex(@"^\*?\s*[A-Za-z0-9@~\[\]_.:()/\\ -]{1,140}\s*[>#$%]\s*$");
-        private static readonly Regex PromptMode = new Regex(@"\([A-Za-z0-9_.:/ -]+\)$");
+        private static readonly Regex PromptPattern = new Regex(@"^\*?\s*[A-Za-z0-9@~\[\]_.:()/\\' -]{1,140}\s*[>#$%]\s*$");
+        private static readonly Regex PromptMode = new Regex(@"\([A-Za-z0-9_.:/' -]+\)$");
         private static readonly Regex PromptNumber = new Regex(@"\.\d+$");
         private static readonly Regex PasswordPrompt = new Regex(@"(?:password|passphrase|verification code|one[- ]time code|otp|response|pin)(?:\s+for .{1,180})?\s*:\s*$", RegexOptions.IgnoreCase);
         private static readonly Regex PagePrompt = new Regex(@"(?:--\s*more\s*--|press\s+<?space>?\s+to\s+continue)[^\r\n]{0,80}$", RegexOptions.IgnoreCase);
@@ -92,6 +92,14 @@ namespace RelayDesk
 
             var layout = new Grid { Margin = new Thickness(18) };
             sessionRoot = layout;
+            sessionRoot.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
+            {
+                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && args.Key == Key.F)
+                {
+                    transcript.OpenSearch();
+                    args.Handled = true;
+                }
+            };
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -111,6 +119,7 @@ namespace RelayDesk
             info.Children.Add(heading);
             state = MakeText(target + "  ·  Private session", MutedColor);
             info.Children.Add(state);
+            info.Children.Add(BuildMetrics());
             header.Children.Add(info);
             Place(layout, header, 0);
 
@@ -151,6 +160,7 @@ namespace RelayDesk
             lineInput.TextChanged += delegate { UpdateControls(); };
             commandPanel.Children.Add(lineInput);
             inputs.Children.Add(commandPanel);
+            inputs.Children.Add(BuildSuggestions());
 
             passwordPanel = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
             passwordButton = MakeButton("Send password", "LiveSshPasswordButton", false);
@@ -187,6 +197,9 @@ namespace RelayDesk
             Loaded += delegate { StartTerminal(); };
             Closed += delegate { CloseTerminal(); };
             InitializeSessionControls();
+            InitializeAssist();
+            try { HistorySettings settings = LocalHistory.LoadSettings(); requireWorkingLogging = settings.RequireWorkingLogging; recordSession.IsChecked = settings.RecordNewSessions; }
+            catch (Exception error) { ShowAuditWarning("Could not load the recording default. Output recording is off for this session. " + error.Message); }
             UpdateControls();
         }
 
@@ -252,6 +265,7 @@ namespace RelayDesk
             InvalidateHostIdentityCheck();
             ClearPendingPassword();
             closed = true;
+            StopSessionAssist("Metrics off");
             if (shareTimer != null) shareTimer.Stop();
             LocalHistory.SetRecording(localSessionId, false);
             StopSharing("The SSH window closed.");
@@ -274,6 +288,7 @@ namespace RelayDesk
                 if (closed || terminal != ended)
                     return;
                 DrainOutput();
+                StopSessionAssist("Metrics stopped: SSH session ended.");
                 StopSharing(hostKeyFailure ?? "The SSH session ended.");
                 passwordInput.Clear();
                 UpdateControls();
@@ -352,12 +367,19 @@ namespace RelayDesk
                 if (!wasAuthenticated) { automaticLoginFailed = false; CommitRememberedPassword(); }
             }
 
+            string auditError;
+            string outputRequestId = capturing ? request.Id : inputAuditRequestId;
+            if (!LocalHistory.TryRecordOutputForRequest(profile, localSessionId, outputRequestId, output, out auditError)) ShowAuditWarning(auditError);
+            if (dropped)
+            {
+                RecordRequestAction("terminal", "recording-gap", "Terminal output exceeded the incoming buffer. Some output was lost.", "truncated", outputRequestId);
+                if (requireWorkingLogging) ShowAuditWarning("Terminal output exceeded the incoming buffer. Some output was not recorded; review the session before resuming.");
+            }
+            if (AtCommandPrompt) inputAuditRequestId = null;
             if (capturing && request == activeRequest)
                 CheckCommandResult(request);
 
             transcript.UpdateScreen(screen);
-            string auditError;
-            if (!LocalHistory.TryRecordOutput(profile, localSessionId, output, out auditError)) ShowAuditWarning(auditError);
             UpdateControls();
             TryAutomaticSignIn();
             TryPersistentSharing();
@@ -419,6 +441,7 @@ namespace RelayDesk
             rememberPassword.IsEnabled = passwordInput.IsEnabled && IsLoginPasswordPrompt();
             moreButton.IsEnabled = lineInput.IsEnabled && PagePrompt.IsMatch(screen.TextBeforeCursor);
             interruptButton.IsEnabled = running && authenticated && !passwordPrompt;
+            UpdateAssistControls();
             if (StatusChanged != null) StatusChanged(this, EventArgs.Empty);
         }
 
@@ -458,7 +481,8 @@ namespace RelayDesk
                 return;
             }
             TakeOverForTyping();
-            RecordAction("user", "command", text, "sent");
+            inputAuditRequestId = Guid.NewGuid().ToString("N");
+            RecordRequestAction("user", "command", text, "dispatching", inputAuditRequestId);
             if (SendManual(text + "\r"))
                 lineInput.Clear();
         }
@@ -535,6 +559,7 @@ namespace RelayDesk
 
         private void StopSharing(string message)
         {
+            CancelAutomaticSnapshots(message);
             if (sharing != null)
             {
                 IDisposable lease = sharing;
@@ -555,12 +580,17 @@ namespace RelayDesk
 
         private string ExecuteForAgent(object identity, string command)
         {
+            return ExecuteAgentCommand(identity, command, false);
+        }
+
+        private string ExecuteAgentCommand(object identity, string command, bool manualSnapshot)
+        {
             string access = AppLock.CaptureAccess();
             if (command != null && (String.IsNullOrWhiteSpace(command) || command.Length > CommandLimit ||
                 command.Any(character => character < ' ' || character > '~') || command != command.Trim()))
                 throw new InvalidOperationException("Enter a single CLI command using printable ASCII, with no leading or trailing spaces.");
 
-            var request = new AgentRequest(command);
+            var request = new AgentRequest(command) { SkipAutomaticSnapshots = manualSnapshot };
             try
             {
                 Dispatcher.Invoke(new Action(delegate { StartAgentCommand(identity, request); }),
@@ -593,6 +623,7 @@ namespace RelayDesk
             AppLock.EnsureAccess(request.AccessEpoch);
             DrainOutput();
             ValidatePersistentGrant();
+            if (AutomaticSnapshotsBusy) throw new InvalidOperationException("A configuration snapshot sequence is in progress. Wait for its result before sending more input.");
             if (request.Age.ElapsedMilliseconds >= DispatchMilliseconds)
                 throw new InvalidOperationException("The RelayDesk window did not process the command in time. The command was not sent.");
             if (closed || sharing == null || shareIdentity != identity || !authenticated || AtPasswordPrompt)
@@ -605,7 +636,8 @@ namespace RelayDesk
             if (activeRequest != null || inputPending || lineInput.Text.Length != 0)
                 throw new InvalidOperationException("The shared SSH session already has a command in progress or pending local input.");
 
-            AuthorizeAgentInput(request.Command, continuing);
+            bool automaticSnapshots = profile.AutoConfigSnapshots && !continuing && !request.SkipAutomaticSnapshots;
+            AuthorizeAgentRequestInput(request.Command, continuing, request.Id, automaticSnapshots);
             AppLock.EnsureAccess(request.AccessEpoch);
             DrainOutput();
             ValidateSharedIdentity(identity);
@@ -615,8 +647,23 @@ namespace RelayDesk
             if (request.Age.ElapsedMilliseconds >= CommandMilliseconds)
                 throw new InvalidOperationException("The command approval expired. No command was sent.");
 
+            if (automaticSnapshots && TryStartAutomaticSnapshots(identity, request)) return;
+            SendApprovedAgentCommand(identity, request);
+        }
+
+        private void SendApprovedAgentCommand(object identity, AgentRequest request)
+        {
+            AppLock.EnsureAccess(request.AccessEpoch);
+            DrainOutput();
+            ValidateSharedIdentity(identity);
+            bool continuing = request.Command == null;
+            if (activeRequest != null || inputPending || lineInput.Text.Length != 0 ||
+                (continuing ? !PagePrompt.IsMatch(screen.TextBeforeCursor) : !AtCommandPrompt))
+                throw new InvalidOperationException("The terminal is not ready for the approved command. No input was sent.");
+            RecordAgentInput(continuing ? "key" : "command", continuing ? "Space" : request.Command, request.Id);
+
             activeRequest = request;
-            RememberRequest(request);
+            if (!requests.ContainsKey(request.Id)) RememberRequest(request);
             request.Prompt = continuing ? authenticatedPrompt : PromptIdentity(screen.TextBeforeCursor);
             request.Capture = screen.BeginCapture(CaptureLimit);
             request.InitialLine = screen.CompletedLines;
@@ -627,7 +674,7 @@ namespace RelayDesk
             {
                 MarkInputPending();
                 terminal.Send(continuing ? " " : request.Command + "\r");
-                RecordAction("agent", continuing ? "key" : "command", continuing ? "Space" : request.Command, "sent");
+                RecordRequestAction("agent", "dispatch", continuing ? "Space" : request.Command, "sent", request.Id);
                 status.Text = continuing ? "The agent is continuing paged output." : "The agent is running " + request.Command;
                 UpdateControls();
             }
@@ -670,7 +717,8 @@ namespace RelayDesk
             if (error != null && request.Status != "canceled") request.Status = "error";
             if (request.Status == "running") request.Status = "complete";
             if (request.Capture != null) { request.Capture.Dispose(); request.Capture = null; }
-            RecordAction("agent", "result", request.Command ?? "Space", request.Status);
+            RecordRequestAction("agent", "result", (request.Command ?? "Space") + (error == null ? "" : "\nError: " + error), request.Status, request.Id);
+            if (FinishAutomaticSnapshotStep(request, output, error)) { UpdateControls(); return; }
             status.Text = error ?? "The agent command returned output.";
             UpdateControls();
             request.Completed.TrySetResult(new AgentReply { Output = output, Error = error });
@@ -692,6 +740,10 @@ namespace RelayDesk
             internal string Status = "running";
             internal string LastOutput;
             internal string Error;
+            internal string SnapshotStatus;
+            internal string SnapshotBeforeId;
+            internal string SnapshotAfterId;
+            internal bool SkipAutomaticSnapshots;
             private readonly StringBuilder output = new StringBuilder();
 
             internal AgentRequest(string command) { Command = command; }

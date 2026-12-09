@@ -11,6 +11,7 @@ $source = Join-Path $testRoot 'FeatureWindowsFixture.cs'
 $binary = Join-Path $testRoot 'FeatureWindowsFixture.exe'
 @'
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -79,6 +80,9 @@ internal static class FeatureWindowsFixture
             Check(snapshotText.Text.StartsWith("--- Before fixture", StringComparison.Ordinal) && snapshotText.Text.Contains("+++ After fixture") &&
                 snapshotText.Text.Contains("- configure vlan fixture tag 1") && snapshotText.Text.Contains("+ configure vlan fixture tag 2"), "The History window could not compare its isolated snapshots in timestamp order.");
 
+            CheckRecordingPreferences(assembly, profile, historyWindow, windows, data);
+            CheckCommandReplay(assembly, historyWindow);
+
             Window tools = Open(assembly, "RelayDesk.HostToolsWindow", new object[] { profile, null, null }, windows);
             Check(Find(tools, "CredentialSecretInput") is PasswordBox, "The Host tools window did not construct its local credential input.");
             Window assistant = Open(assembly, "RelayDesk.LocalAssistantWindow", new object[] { "Feature window fixture", "local fixture context" }, windows);
@@ -98,7 +102,124 @@ internal static class FeatureWindowsFixture
         }
     }
 
+    private static void CheckRecordingPreferences(Assembly assembly, object profile, Window historyWindow, List<Window> windows, string data)
+    {
+        Type history = assembly.GetType("RelayDesk.LocalHistory", true);
+        var defaultRecording = Find(historyWindow, "HistoryRecordNewSessions") as CheckBox;
+        var requireRecording = Find(historyWindow, "HistoryRequireWorkingLogging") as CheckBox;
+        var save = Find(historyWindow, "HistorySaveSettings") as Button;
+        Check(defaultRecording != null && defaultRecording.IsChecked == false && save != null, "History did not expose an opt-in recording default.");
+        Check(requireRecording != null && requireRecording.IsChecked == false, "History did not expose an opt-in required-recording setting.");
+        defaultRecording.IsChecked = true; requireRecording.IsChecked = true; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        object settings = Invoke(history, "LoadSettings");
+        Check((bool)settings.GetType().GetProperty("RecordNewSessions").GetValue(settings, null), "The History UI did not save automatic recording.");
+        Check((bool)settings.GetType().GetProperty("RequireWorkingLogging").GetValue(settings, null), "The History UI did not save required recording.");
+        Window reopened = Open(assembly, "RelayDesk.HistoryWindow", new[] { profile }, windows);
+        var reopenedDefault = Find(reopened, "HistoryRecordNewSessions") as CheckBox;
+        Check(reopenedDefault != null && reopenedDefault.IsChecked == true, "Reopened History did not load the saved recording choice.");
+        Check(((CheckBox)Find(reopened, "HistoryRequireWorkingLogging")).IsChecked == true, "Reopened History did not load required recording.");
+        var sessions = new List<Window>();
+        Func<Window> newSession = delegate
+        {
+            var session = (Window)Activator.CreateInstance(assembly.GetType("RelayDesk.LiveSshWindow", true), Flags, null, new[] { profile }, null);
+            sessions.Add(session);
+            return session;
+        };
+        Action<Window, string> feed = delegate(Window session, string text) { Call(session, "QueueOutput", text); Call(session, "DrainOutput"); };
+        Func<string, int> recorded = text => ((ICollection)Invoke(history, "Read", "feature-window-fixture", text)).Count;
+        try
+        {
+            Window first = newSession();
+            var firstRecording = (CheckBox)Find(first, "LiveSshRecord");
+            Check(firstRecording.IsChecked == true && (bool)Invoke(history, "IsRecording", Field(first, "localSessionId")), "A new session did not start recording from the saved default.");
+            feed(first, "automatic-first-output\r\n");
+            Check(recorded("automatic-first-output") == 1, "The first terminal output was not recorded automatically.");
+            firstRecording.IsChecked = false; feed(first, "manual-stop-output\r\n");
+            Check(recorded("manual-stop-output") == 0, "The per-session override did not stop output recording.");
+            Window second = newSession();
+            var secondRecording = (CheckBox)Find(second, "LiveSshRecord");
+            Check(secondRecording.IsChecked == true && firstRecording.IsChecked == false, "A session override changed the saved default or another session.");
+            reopenedDefault.IsChecked = false;
+            ((CheckBox)Find(reopened, "HistoryRequireWorkingLogging")).IsChecked = false;
+            ((Button)Find(reopened, "HistorySaveSettings")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            settings = Invoke(history, "LoadSettings");
+            Check(!(bool)settings.GetType().GetProperty("RequireWorkingLogging").GetValue(settings, null), "The History UI could not disable required recording.");
+            Check(secondRecording.IsChecked == true && (bool)Invoke(history, "IsRecording", Field(second, "localSessionId")), "Changing the default stopped an existing recording.");
+            Window third = newSession();
+            var thirdRecording = (CheckBox)Find(third, "LiveSshRecord");
+            Check(thirdRecording.IsChecked == false && !(bool)Invoke(history, "IsRecording", Field(third, "localSessionId")), "A new session ignored the disabled recording default.");
+            feed(third, "default-off-output\r\n");
+            Check(recorded("default-off-output") == 0, "Output was recorded with the saved default disabled.");
+            thirdRecording.IsChecked = true; feed(third, "manual-start-output\r\n");
+            Check(recorded("manual-start-output") == 1, "The per-session override could not enable recording.");
+            string settingsPath = Path.Combine(data, "history", "settings.protected");
+            byte[] savedSettings = File.ReadAllBytes(settingsPath);
+            try
+            {
+                File.WriteAllText(settingsPath, "invalid protected fixture settings");
+                Window failed = newSession();
+                var warning = (TextBlock)Field(failed, "auditStatus");
+                Check(((CheckBox)Find(failed, "LiveSshRecord")).IsChecked == false && !(bool)Invoke(history, "IsRecording", Field(failed, "localSessionId")), "Unreadable settings enabled recording.");
+                Check(warning.Visibility == Visibility.Visible && !String.IsNullOrWhiteSpace(warning.Text), "Unreadable recording settings did not show a warning.");
+            }
+            finally { File.WriteAllBytes(settingsPath, savedSettings); }
+        }
+        finally
+        {
+            foreach (Window session in sessions)
+            {
+                Call(session, "CloseTerminal"); session.Close();
+                Check(!(bool)Invoke(history, "IsRecording", Field(session, "localSessionId")), "Closing a terminal left recording enabled.");
+            }
+        }
+    }
+
+    private static void CheckCommandReplay(Assembly assembly, Window window)
+    {
+        Type history = assembly.GetType("RelayDesk.LocalHistory", true);
+        Action<string, string, string, string> record = (kind, content, status, request) => Invoke(history, "RecordRequest", "feature-window-fixture", "Feature window fixture", "linked-replay", "agent", kind, content, status, request);
+        record("output", "Baseline line\r\nContext row\r\n", "recorded", null);
+        record("command", "show repeated", "sent", "failed-request");
+        record("approval", "show repeated", "approved", "failed-request");
+        record("output", "\u001b[2;1Hfailed output\r\n", "recorded", "failed-request");
+        record("result", "fixture error detail", "error", "failed-request");
+        record("command", "show repeated", "sent", "later-request");
+        record("output", "later unrelated\r\n", "recorded", "later-request");
+        record("result", "canceled fixture", "canceled", "later-request");
+        record("command", "show unrecorded", "denied", "missing-output");
+        record("command", "show legacy", "sent", null);
+        record("output", "legacy output\r\n", "recorded", null);
+        record("command", "next legacy boundary", "sent", null);
+        ((Button)Find(window, "HistoryRefreshButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var audit = (ListBox)Find(window, "HistoryEntries");
+        var replay = Find(window, "HistoryReplayText");
+        var replayTime = (TextBlock)Find(window, "HistoryReplayTime");
+        var replaySelected = (Button)Find(window, "HistoryReplaySelected");
+        Check(Find(window, "HistoryExportSession") is Button && Find(window, "HistoryExportReplay") is Button, "History did not expose session report export.");
+        foreach (object entry in audit.Items)
+            if ((string)entry.GetType().GetProperty("RequestId").GetValue(entry, null) == "failed-request" && (string)entry.GetType().GetProperty("Kind").GetValue(entry, null) == "result") audit.SelectedItem = entry;
+        Check(((TextBox)Find(window, "HistoryDetail")).Text.Contains("error") && ((TextBox)Find(window, "HistoryDetail")).Text.Contains("fixture error detail"), "Audit detail omitted the result status or failure detail.");
+        replaySelected.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        string text = (string)replay.GetType().GetProperty("Text", Flags).GetValue(replay, null);
+        Check(text.Contains("Baseline line") && text.Contains("failed output") && !text.Contains("later unrelated"), "Linked replay lost terminal context or included another request's output.");
+        Check(replayTime.Text.Contains("failed-request") && replayTime.Text.Contains("error"), "Linked replay omitted request identity or failure status.");
+        foreach (object entry in audit.Items)
+            if ((string)entry.GetType().GetProperty("RequestId").GetValue(entry, null) == "missing-output") audit.SelectedItem = entry;
+        replaySelected.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(replayTime.Text.Contains("No captured output"), "An unrecorded command did not disclose missing output.");
+        Check(String.IsNullOrWhiteSpace((string)replay.GetType().GetProperty("Text", Flags).GetValue(replay, null)), "An unrecorded command displayed fabricated or unrelated output.");
+        foreach (object entry in audit.Items)
+            if ((string)entry.GetType().GetProperty("Text").GetValue(entry, null) == "show legacy") audit.SelectedItem = entry;
+        replaySelected.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Check(replayTime.Text.Contains("Approximate") && ((string)replay.GetType().GetProperty("Text", Flags).GetValue(replay, null)).Contains("legacy output"), "Legacy replay was not explicitly approximate.");
+        ((Button)Find(window, "HistoryReplayFullSession")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var position = FindType<Slider>(window); position.Value = position.Maximum;
+        Check(((string)replay.GetType().GetProperty("Text", Flags).GetValue(replay, null)).Contains("later unrelated"), "Full-session replay did not restore all captured output.");
+    }
+
     private static object Invoke(Type type, string method, params object[] args) { return type.GetMethod(method, Flags).Invoke(null, args); }
+    private static object Call(object value, string method, params object[] args) { return value.GetType().GetMethod(method, Flags).Invoke(value, args); }
+    private static object Field(object value, string name) { return value.GetType().GetField(name, Flags).GetValue(value); }
     private static void Set(object value, string property, object content) { value.GetType().GetProperty(property, Flags).SetValue(value, content, null); }
     private static Window Open(Assembly assembly, string name, object[] args, List<Window> windows)
     {

@@ -185,7 +185,7 @@ namespace RelayDesk
             string host = HostToken(profile);
             string path = KnownHostsPath(knownHostsPath);
             var result = new HostKeyInspection { HostToken = host, KnownHostsPath = path, Exists = File.Exists(path), Lines = new List<string>() };
-            if (!result.Exists) { result.Summary = "No known_hosts file exists yet. A verified key can be enrolled after comparison."; return result; }
+            if (!result.Exists) { result.Summary = "No known_hosts file exists yet. Accepting a key will save it for future connections."; return result; }
             if (new FileInfo(path).Length > FileLimit) throw new InvalidOperationException("The known_hosts file exceeds the 8 MiB inspection limit. Use your existing SSH administration tools.");
             ToolReply reply = RunTool(Platform.RequireOpenSsh("ssh-keygen.exe"), new[] { "-F", host, "-f", path }, 5000);
             if (reply.ExitCode != 0 && reply.ExitCode != 1) throw new InvalidOperationException("OpenSSH could not inspect known_hosts: " + reply.Error.Trim());
@@ -201,19 +201,26 @@ namespace RelayDesk
             }
             result.Summary = result.Conflict ? "An existing revoked, authority, malformed or unsupported host-key entry prevents first-use enrollment. No replacement is offered."
                 : result.HasMatchingEntries ? "OpenSSH already has matching host entries. Existing identity conflicts will not be replaced."
-                : "OpenSSH has no matching host entry. The network offer must still be compared with an independent trusted fingerprint.";
+                : "OpenSSH has no matching host entry. Accept a key only if you trust this endpoint.";
             return result;
+        }
+
+        internal static HostKeyCandidate ValidateCandidate(HostProfile profile, HostKeyCandidate candidate)
+        {
+            if (candidate == null) throw new ArgumentException("Select a scanned host key.");
+            string host = HostToken(profile);
+            HostKeyCandidate verified = ParseKey(host, candidate.Algorithm, candidate.PublicKey);
+            if (candidate.HostToken != host || candidate.Fingerprint != verified.Fingerprint) throw new InvalidOperationException("The selected host key does not belong to this configured target.");
+            return verified;
         }
 
         internal static bool Trust(HostProfile profile, HostKeyCandidate candidate, string expectedFingerprint, string knownHostsPath = null)
         {
             string access = AppLock.CaptureAccess();
-            if (candidate == null) throw new ArgumentException("Select a scanned host key.");
-            string host = HostToken(profile);
-            HostKeyCandidate verified = ParseKey(host, candidate.Algorithm, candidate.PublicKey);
-            if (candidate.HostToken != host || candidate.Fingerprint != verified.Fingerprint) throw new InvalidOperationException("The selected host key does not belong to this configured target.");
+            HostKeyCandidate verified = ValidateCandidate(profile, candidate);
+            string host = verified.HostToken;
             if (!String.Equals((expectedFingerprint ?? "").Trim(), verified.Fingerprint, StringComparison.Ordinal))
-                throw new InvalidOperationException("The independently verified SHA256 fingerprint does not match the selected network offer. No key was enrolled.");
+                throw new InvalidOperationException("The supplied SHA256 fingerprint does not match the selected network offer. No key was enrolled.");
             string path = KnownHostsPath(knownHostsPath);
             string mutexName;
             using (SHA256 sha = SHA256.Create()) mutexName = "Local\\RelayDesk.HostKeyTrust." + BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))).Replace("-", "");
@@ -256,7 +263,7 @@ namespace RelayDesk
                                 writing.Write(previous, 0, previous.Length); writing.Write(appended, 0, appended.Length); writing.Flush(true);
                             }
                             if (File.Exists(path) != existed || (existed && !SameBytes(previous, ReadKnownHostsPath(path))))
-                                throw new IOException("known_hosts changed while the key was being verified. No enrollment was committed; inspect and retry.");
+                                throw new IOException("known_hosts changed while the key was being accepted. No enrollment was committed; inspect and retry.");
                             AppLock.EnsureAccess(access);
                             if (existed) File.Replace(temporary, path, null); else File.Move(temporary, path);
                         }
@@ -339,9 +346,9 @@ namespace RelayDesk
     internal sealed class HostKeyTrustWindow : Window
     {
         private readonly HostProfile profile;
+        private readonly string knownHostsPath;
         private readonly ComboBox candidates;
         private readonly TextBox details;
-        private readonly TextBox expected;
         private readonly TextBlock status;
         private readonly Button scan;
         private readonly Button trust;
@@ -351,27 +358,26 @@ namespace RelayDesk
         private bool scanStarted;
         private bool enrolling;
         internal event EventHandler KeyTrusted;
-        internal HostKeyTrustWindow(HostProfile profile, bool scanOnLoad = true)
+        internal HostKeyTrustWindow(HostProfile profile, bool scanOnLoad = true, string knownHostsPath = null)
         {
             AppLock.EnsureAccess();
             this.profile = Platform.CopyProfile(profile);
-            Title = profile.Name + " · Verify SSH host key"; Width = 760; Height = 620; MinWidth = 620; MinHeight = 510;
+            this.knownHostsPath = knownHostsPath;
+            Title = profile.Name + " · Accept SSH host key"; Width = 760; Height = 570; MinWidth = 620; MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterOwner; Background = new SolidColorBrush(Color.FromRgb(17, 24, 32)); Foreground = Brushes.Gainsboro; FontSize = 14;
             var panel = new StackPanel { Margin = new Thickness(18) }; Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            panel.Children.Add(new TextBlock { Text = "Verify the server before the first connection", FontSize = 23, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(new TextBlock { Text = "A network scan is an unverified offer. Compare it with the SHA256 fingerprint from the server console or another independently trusted source. Existing or changed identities are not replaced here.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+            panel.Children.Add(new TextBlock { Text = "Trust this server for future connections?", FontSize = 23, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new TextBlock { Text = "Accept saves the selected key in Windows known_hosts and continues connecting. A network scan alone does not verify the server. If you have a fingerprint from a trusted source, compare it below before accepting. Existing or changed identities are not replaced here.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
             scan = new Button { Content = "Scan configured host", Padding = new Thickness(10, 6, 10, 6), HorizontalAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetAutomationId(scan, "ScanHostKeyButton");
-            close = new Button { Content = "Close", IsCancel = true, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
+            close = new Button { Content = "Reject", IsCancel = true, Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(8, 0, 0, 0) };
             AutomationProperties.SetAutomationId(close, "CloseHostKeyButton");
             var scanActions = new WrapPanel(); scanActions.Children.Add(scan); scanActions.Children.Add(close); panel.Children.Add(scanActions);
             candidates = new ComboBox { Margin = new Thickness(0, 12, 0, 10), Foreground = Brushes.Black, MinHeight = 30 };
             AutomationProperties.SetAutomationId(candidates, "HostKeyCandidates"); panel.Children.Add(candidates);
             details = Box(); details.IsReadOnly = true; details.Height = 160; details.TextWrapping = TextWrapping.Wrap;
             AutomationProperties.SetAutomationId(details, "HostKeyDetails"); panel.Children.Add(details);
-            panel.Children.Add(new TextBlock { Text = "Paste the exact independently verified SHA256 fingerprint:", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 13, 0, 5) });
-            expected = Box(); expected.MaxLength = 100; AutomationProperties.SetAutomationId(expected, "ExpectedHostFingerprint"); panel.Children.Add(expected);
-            trust = new Button { Content = "Enroll this verified key", IsEnabled = false, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 13, 0, 12), HorizontalAlignment = HorizontalAlignment.Left };
+            trust = new Button { Content = "Accept key", IsDefault = false, IsEnabled = false, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 13, 0, 12), HorizontalAlignment = HorizontalAlignment.Left };
             AutomationProperties.SetAutomationId(trust, "TrustHostKeyButton"); panel.Children.Add(trust);
             status = new TextBlock { Text = "No key has been scanned or enrolled.", TextWrapping = TextWrapping.Wrap }; AutomationProperties.SetAutomationId(status, "HostKeyTrustStatus"); panel.Children.Add(status);
             Action refresh = delegate
@@ -379,28 +385,32 @@ namespace RelayDesk
                 if (closed) return;
                 var key = candidates.SelectedItem as HostKeyCandidate;
                 details.Text = key == null ? "" : "Target: " + key.HostToken + "\nSSH port: " + this.profile.Port.ToString(CultureInfo.InvariantCulture) + "\nAlgorithm: " + key.Algorithm + "\nOffered fingerprint: " + key.Fingerprint + "\n\nThis fingerprint is not verified merely because it was scanned.";
-                trust.IsEnabled = scan.IsEnabled && !enrolling && pendingScan == null && key != null && String.Equals(expected.Text.Trim(), key.Fingerprint, StringComparison.Ordinal);
+                bool valid = false;
+                try { HostKeyTrust.ValidateCandidate(this.profile, key); valid = true; }
+                catch (ArgumentException) { }
+                catch (InvalidDataException) { }
+                catch (InvalidOperationException) { }
+                trust.IsEnabled = scan.IsEnabled && !enrolling && pendingScan == null && valid;
             };
-            candidates.SelectionChanged += delegate { refresh(); }; expected.TextChanged += delegate { refresh(); };
+            candidates.SelectionChanged += delegate { refresh(); };
             Func<Task> scanAsync = async delegate
             {
                 if (closed || pendingScan != null || enrolling) return;
                 scanStarted = true;
                 var request = new CancellationTokenSource(); pendingScan = request;
-                scan.IsEnabled = trust.IsEnabled = false; status.Text = "Scanning the configured SSH endpoint and inspecting Windows known_hosts…";
-                close.Content = "Cancel scan";
+                scan.IsEnabled = trust.IsEnabled = candidates.IsEnabled = false; status.Text = "Scanning the configured SSH endpoint and inspecting Windows known_hosts…";
                 try
                 {
                     var result = await Task.Run(() =>
                     {
                         request.Token.ThrowIfCancellationRequested();
-                        HostKeyInspection existing = HostKeyTrust.InspectExisting(this.profile);
+                        HostKeyInspection existing = HostKeyTrust.InspectExisting(this.profile, this.knownHostsPath);
                         request.Token.ThrowIfCancellationRequested();
                         return new { Existing = existing, Offered = HostKeyTrust.Scan(this.profile, request.Token) };
                     });
                     if (closed || request.IsCancellationRequested) return;
                     candidates.ItemsSource = result.Offered; candidates.SelectedIndex = result.Offered.Count > 0 ? 0 : -1;
-                    status.Text = result.Existing.Summary + "\nCompare the selected offer with your independently trusted fingerprint.";
+                    status.Text = result.Existing.Summary + "\nReview the selected key, then choose Accept key or Reject.";
                 }
                 catch (OperationCanceledException) { if (!closed) status.Text = "Host-key scan canceled. No key was enrolled."; }
                 catch (Exception error) { if (!closed) { candidates.ItemsSource = null; status.Text = error.Message; } }
@@ -408,7 +418,7 @@ namespace RelayDesk
                 {
                     if (pendingScan == request) pendingScan = null;
                     request.Dispose();
-                    if (!closed) { scan.IsEnabled = true; close.Content = "Close"; refresh(); }
+                    if (!closed) { scan.IsEnabled = candidates.IsEnabled = true; refresh(); }
                 }
             };
             scan.Click += async delegate { await scanAsync(); };
@@ -419,7 +429,7 @@ namespace RelayDesk
                 if (enrolling && !Dispatcher.HasShutdownStarted)
                 {
                     args.Cancel = true;
-                    status.Text = "Finishing the explicitly verified key enrollment. This local commit must finish before closing.";
+                    status.Text = "Finishing the accepted key enrollment. This local commit must finish before closing.";
                     return;
                 }
                 if (pendingScan != null) pendingScan.Cancel();
@@ -427,23 +437,23 @@ namespace RelayDesk
             Closed += delegate { closed = true; if (pendingScan != null) pendingScan.Cancel(); };
             trust.Click += async delegate
             {
-                if (closed || pendingScan != null || enrolling) return;
-                var selected = candidates.SelectedItem as HostKeyCandidate; string fingerprint = expected.Text;
+                if (closed || pendingScan != null || enrolling || !trust.IsEnabled) return;
+                var selected = candidates.SelectedItem as HostKeyCandidate;
                 enrolling = true;
-                scan.IsEnabled = trust.IsEnabled = false;
+                scan.IsEnabled = trust.IsEnabled = candidates.IsEnabled = false;
                 close.IsEnabled = false;
-                status.Text = "Enrolling the independently verified key in Windows known_hosts…";
+                status.Text = "Saving the accepted key in Windows known_hosts…";
                 try
                 {
-                    bool added = await Task.Run(() => HostKeyTrust.Trust(this.profile, selected, fingerprint));
+                    bool added = await Task.Run(() => HostKeyTrust.Trust(this.profile, selected, selected.Fingerprint, this.knownHostsPath));
                     if (closed) return;
-                    status.Text = added ? "The independently verified key was enrolled in Windows known_hosts. Continuing the connection with strict host-key checking." : "This exact key is already trusted. Continuing with strict host-key checking.";
+                    status.Text = added ? "The accepted key was saved in Windows known_hosts. Continuing the connection with strict host-key checking." : "This exact key is already trusted. Continuing with strict host-key checking.";
                     enrolling = false;
                     if (KeyTrusted != null) KeyTrusted(this, EventArgs.Empty);
                     DialogResult = true;
                 }
                 catch (Exception error) { if (!closed) status.Text = error.Message; }
-                finally { enrolling = false; if (!closed) { scan.IsEnabled = close.IsEnabled = true; refresh(); } }
+                finally { enrolling = false; if (!closed) { scan.IsEnabled = close.IsEnabled = candidates.IsEnabled = true; refresh(); } }
             };
         }
         private static TextBox Box() { return new TextBox { Padding = new Thickness(7), FontFamily = new FontFamily("Consolas"), Background = new SolidColorBrush(Color.FromRgb(12, 19, 26)), Foreground = Brushes.Gainsboro, CaretBrush = Brushes.White, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }

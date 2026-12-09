@@ -34,6 +34,7 @@ Invoke-RelayCompiler @(
     "/reference:$(Join-Path $framework 'System.Xaml.dll')"
     "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')"
     "/reference:$(Join-Path $framework 'System.Security.dll')"
+    "/reference:$(Join-Path $framework 'System.Data.dll')"
     "/reference:$(Join-Path $framework 'System.IO.Compression.dll')"
     "/reference:$(Join-Path $framework 'System.IO.Compression.FileSystem.dll')"
     (Join-Path $source 'VersionInfo.cs')
@@ -51,16 +52,27 @@ Invoke-RelayCompiler @(
     (Join-Path $source 'SshTerminal.cs')
     (Join-Path $source 'LiveSshWindow.cs')
     (Join-Path $source 'LiveSshWindow.Controls.cs')
+    (Join-Path $source 'LiveSshWindow.Assist.cs')
+    (Join-Path $source 'LinuxMetrics.cs')
+    (Join-Path $source 'LiveSshWindow.Snapshots.cs')
     (Join-Path $source 'LiveSshWindow.Persistent.cs')
     (Join-Path $source 'LiveSshWindow.HostIdentity.cs')
     (Join-Path $source 'LiveSshBridge.cs')
     (Join-Path $source 'SessionProtocol.cs')
     (Join-Path $source 'TerminalScreen.cs')
     (Join-Path $source 'TerminalView.cs')
+    (Join-Path $source 'TerminalSearchWindow.cs')
+    (Join-Path $source 'SerialConsoleWindow.cs')
+    (Join-Path $source 'LocalShellWindow.cs')
+    (Join-Path $source 'RemoteDesktopWindow.cs')
+    (Join-Path $source 'DatabaseClient.cs')
+    (Join-Path $source 'DatabaseWindow.cs')
     (Join-Path $source 'WorkspaceWindow.cs')
     (Join-Path $source 'LocalHistory.cs')
     (Join-Path $source 'HistoryWindow.cs')
+    (Join-Path $source 'SessionReport.cs')
     (Join-Path $source 'FileBrowserWindow.cs')
+    (Join-Path $source 'DualFileBrowserWindow.cs')
     (Join-Path $source 'HostTools.cs')
     (Join-Path $source 'LocalPreferences.cs')
     (Join-Path $source 'PersistentHostAccess.cs')

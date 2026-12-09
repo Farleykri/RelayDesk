@@ -239,7 +239,9 @@ namespace RelayDesk
         internal DesktopSftpClient(HostProfile profile)
             : this(profile, AppLock.CaptureAccess()) { }
 
-        internal DesktopSftpClient(HostProfile profile, string access)
+        internal DesktopSftpClient(HostProfile profile, string access) : this(profile, access, null) { }
+
+        internal DesktopSftpClient(HostProfile profile, string access, Func<bool> canceled)
         {
             accessEpoch = access;
             AppLock.EnsureAccess(accessEpoch);
@@ -253,7 +255,9 @@ namespace RelayDesk
             if (process == null) throw new IOException("Windows OpenSSH did not start.");
             input = process.StandardInput.BaseStream; output = process.StandardOutput.BaseStream;
             Task.Run(delegate { try { while (process.StandardError.Read() >= 0) { } } catch (IOException) { } catch (ObjectDisposedException) { } });
-            expiry = new Timer(delegate { Dispose(); }, null, 300000, Timeout.Infinite);
+            var lifetime = Stopwatch.StartNew();
+            expiry = canceled == null ? new Timer(delegate { Dispose(); }, null, 300000, Timeout.Infinite)
+                : new Timer(delegate { if (canceled() || lifetime.ElapsedMilliseconds >= 300000) Dispose(); }, null, 200, 200);
             try
             {
                 Send(1, null, writer => WriteUInt(writer, 3));
@@ -324,7 +328,7 @@ namespace RelayDesk
         {
             using (var buffer = new MemoryStream()) { ReadTo(path, buffer, limit); return buffer.ToArray(); }
         }
-        internal long Download(string path, string destination)
+        internal long Download(string path, string destination, Action<string, long> progress = null)
         {
             string fullPath = System.IO.Path.GetFullPath(destination), temporary = fullPath + ".relaydesk-" + Guid.NewGuid().ToString("N") + ".tmp";
             try
@@ -332,7 +336,7 @@ namespace RelayDesk
                 long count; string expected;
                 using (var digest = SHA256.Create())
                 {
-                    using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) count = ReadTo(path, file, TransferLimit, digest);
+                    using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None)) count = ReadTo(path, file, TransferLimit, digest, progress);
                     expected = Hex(digest.Hash);
                 }
                 if (File.Exists(fullPath)) File.Replace(temporary, fullPath, null); else File.Move(temporary, fullPath);
@@ -342,7 +346,7 @@ namespace RelayDesk
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
         }
-        private long ReadTo(string path, Stream destination, long limit, HashAlgorithm digest = null)
+        private long ReadTo(string path, Stream destination, long limit, HashAlgorithm digest = null, Action<string, long> progress = null, string phase = "Downloading")
         {
             path = ValidatePath(path, false); Attributes before = EnsurePath(path, false, false); ConfirmDirectory(ParentPath(path));
             if ((before.Flags & 1) != 0 && before.Size > (ulong)limit) throw new IOException("The remote file exceeds the transfer limit.");
@@ -361,6 +365,7 @@ namespace RelayDesk
                         byte[] bytes = ReadBytes(reply, 32768);
                         if (bytes.Length == 0 || offset > limit - bytes.Length) throw new IOException("The remote file exceeds the transfer limit or returned an empty chunk.");
                         destination.Write(bytes, 0, bytes.Length); if (digest != null) digest.TransformBlock(bytes, 0, bytes.Length, bytes, 0); offset += bytes.Length;
+                        if (progress != null) progress(phase, offset);
                     }
                 }
                 if (!SameFile(before, Fstat(handle)) || !SameFile(before, EnsurePath(path, false, false))) throw new IOException("The remote file changed during download. Nothing was installed locally.");
@@ -370,19 +375,20 @@ namespace RelayDesk
             return offset;
         }
 
-        internal long Upload(string source, string path, string expectedHash)
+        internal long Upload(string source, string path, string expectedHash, string expectedState = null, Action<string, long> progress = null)
         {
             using (var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (file.Length > TransferLimit) throw new IOException("Uploads are limited to 1 GiB per file.");
-                return WriteFrom(path, file, expectedHash);
+                return WriteFrom(path, file, expectedHash, expectedState, progress);
             }
         }
         internal void WriteBytes(string path, byte[] contents, string expectedHash) { using (var source = new MemoryStream(contents, false)) WriteFrom(path, source, expectedHash); }
-        private long WriteFrom(string path, Stream source, string expectedHash)
+        private long WriteFrom(string path, Stream source, string expectedHash, string expectedState = null, Action<string, long> progress = null)
         {
             path = ValidatePath(path, false); EnsurePath(ParentPath(path), true, false); ConfirmDirectory(ParentPath(path)); Attributes before = Lstat(path, true);
             if (before != null && before.Type != 0x8000) throw new IOException("Only a regular file can be replaced. Symbolic links are not followed.");
+            if (expectedState != null && FileState(before) != expectedState) throw new IOException("The destination changed after confirmation. Review the copy again.");
             if (before != null && ((before.Flags & 6) != 6 || (before.Permissions & 0xe00) != 0)) throw new IOException("The original ownership or special permissions cannot be preserved by an atomic replacement.");
             if (expectedHash != null && (before == null || Hash(ReadBytes(path, 4194304)) != expectedHash)) throw new IOException("The remote file changed. Reload it before saving.");
             string extension = before == null ? "hardlink@openssh.com" : "posix-rename@openssh.com";
@@ -403,6 +409,7 @@ namespace RelayDesk
                         if (offset > TransferLimit - count) throw new IOException("The upload exceeds 1 GiB.");
                         RequireSuccess(6, writer => { WriteBytes(writer, handle); WriteLong(writer, (ulong)offset); WriteBytes(writer, buffer, count); });
                         digest.TransformBlock(buffer, 0, count, buffer, 0); offset += count;
+                        if (progress != null) progress("Uploading", offset);
                     }
                     digest.TransformFinalBlock(new byte[0], 0, 0); uploadedHash = Hex(digest.Hash);
                 }
@@ -426,7 +433,7 @@ namespace RelayDesk
                 {
                     using (var digest = SHA256.Create())
                     {
-                        long verified = ReadTo(path, Stream.Null, TransferLimit, digest);
+                        long verified = ReadTo(path, Stream.Null, TransferLimit, digest, progress, "Verifying");
                         if (verified != offset || Hex(digest.Hash) != uploadedHash) throw new IOException("The readback hash differs from the uploaded content.");
                     }
                 }
@@ -438,6 +445,19 @@ namespace RelayDesk
                 if (handle != null) { try { Close(handle); } catch (IOException) { } }
                 if (created) { try { RequireSuccess(13, writer => WriteString(writer, temporary)); } catch (IOException) { } }
             }
+        }
+
+        internal string InspectFile(string path)
+        {
+            ValidatePath(path, false); EnsurePath(ParentPath(path), true, false); ConfirmDirectory(ParentPath(path));
+            Attributes value = Lstat(path, true);
+            if (value != null && value.Type != 0x8000) throw new IOException("The destination is not a regular file. Symbolic links are not followed.");
+            return FileState(value);
+        }
+        private static string FileState(Attributes value)
+        {
+            return value == null ? "missing" : String.Join(":", new[] { value.Flags.ToString(CultureInfo.InvariantCulture), value.Size.ToString(CultureInfo.InvariantCulture),
+                value.Uid.ToString(CultureInfo.InvariantCulture), value.Gid.ToString(CultureInfo.InvariantCulture), value.Permissions.ToString(CultureInfo.InvariantCulture), value.Modified.ToString(CultureInfo.InvariantCulture) });
         }
 
         private Attributes EnsurePath(string path, bool directory, bool allowAbsent)

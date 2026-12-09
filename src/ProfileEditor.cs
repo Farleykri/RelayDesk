@@ -171,6 +171,11 @@ namespace RelayDesk
                 new[] { "auto", "switch-engine", "linux", "windows", "generic" }, value.DeviceType ?? "auto");
             ComboBox commandMode = Choice(advanced, "Agent command access", "ProfileCommandModeInput",
                 new[] { "full", "approve", "diagnostics", "blocked" }, value.AgentCommandMode ?? "full");
+            var automaticSnapshots = Check("Capture configuration before and after approved agent commands", "ProfileAutoSnapshotsCheck");
+            automaticSnapshots.IsChecked = value.AutoConfigSnapshots;
+            advanced.Children.Add(automaticSnapshots);
+            TextBox snapshotCommand = Field(advanced, "Read-only configuration command for snapshots", "ProfileSnapshotCommandInput", value.ConfigSnapshotCommand, 512);
+            advanced.Children.Add(Text("Each command asks for local approval of the before/command/after sequence. Choose a command that only reads configuration. An incomplete before capture prevents the agent command. Snapshots stay encrypted locally; they do not restore configuration.", 12));
             TextBox duration = Field(advanced, "Share duration in minutes (0 = until stopped)", "ProfileShareMinutesInput", value.ShareMinutes.ToString(CultureInfo.InvariantCulture), 4);
             TextBox jumpHost = Field(advanced, "Jump host (optional user@hostname:port)", "ProfileJumpHostInput", value.JumpHost, 512);
             Action revokeIdentityOptions = delegate
@@ -264,6 +269,8 @@ namespace RelayDesk
                         AgentEnabled = agent.IsChecked == true,
                         AgentFilesEnabled = files.IsChecked == true && !linked,
                         AgentCommandMode = commandMode.SelectedItem as string ?? "full",
+                        AutoConfigSnapshots = automaticSnapshots.IsChecked == true,
+                        ConfigSnapshotCommand = snapshotCommand.Text.Trim(),
                         DeviceType = device.SelectedItem as string ?? "auto",
                         ShareMinutes = sharingMinutes,
                         JumpHost = jumpHost.Text.Trim(),

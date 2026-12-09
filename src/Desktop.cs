@@ -128,7 +128,11 @@ namespace RelayDesk
             Find<Button>("RestoreWorkspaceButton").Click += delegate { Run(RestoreWorkspace, null); };
             Find<Button>("HistoryButton").Click += delegate { Run(() => new HistoryWindow(Selected) { Owner = window }.Show(), null); };
             Find<Button>("HostToolsButton").Click += delegate { Run(OpenHostTools, null); };
-            Find<Button>("LocalTerminalButton").Click += delegate { Run(Platform.StartTerminal, "Opened local PowerShell."); };
+            Find<Button>("LocalTerminalButton").Click += delegate { Run(ShowLocalShellMenu, null); };
+            Find<Button>("SerialConsoleButton").Click += delegate { Run(() => new SerialConsoleWindow { Owner = window }.Show(), null); };
+            Find<Button>("TransfersButton").Click += delegate { Run(() => new DualFileBrowserWindow() { Owner = window }.Show(), null); };
+            Find<Button>("RemoteDesktopButton").Click += delegate { Run(() => new RemoteDesktopWindow { Owner = window }.Show(), null); };
+            Find<Button>("DatabaseButton").Click += delegate { Run(() => new DatabaseWindow { Owner = window }.Show(), null); };
             Find<Button>("UpdatesButton").Click += delegate { Run(() => new UpdateWindow(window).ShowDialog(), null); };
             Find<Button>("McpSetupButton").Click += delegate { Run(() => new McpSetupWindow(window).ShowDialog(), null); };
             Find<Button>("ConnectButton").Click += delegate { OpenSsh(); };
@@ -465,6 +469,15 @@ namespace RelayDesk
 
         private LiveSshWindow CreateSession(HostProfile host)
         {
+            EnsureWorkspace();
+            var terminal = new LiveSshWindow(Platform.CopyProfile(host));
+            workspace.AddSession(terminal, host);
+            workspace.Activate();
+            return terminal;
+        }
+
+        private void EnsureWorkspace()
+        {
             AppLock.EnsureAccess();
             if (workspace == null)
             {
@@ -472,10 +485,19 @@ namespace RelayDesk
                 workspace.Closed += delegate { workspace = null; };
                 workspace.Show();
             }
-            var terminal = new LiveSshWindow(Platform.CopyProfile(host));
-            workspace.AddSession(terminal, host);
-            workspace.Activate();
-            return terminal;
+        }
+
+        private void ShowLocalShellMenu()
+        {
+            var menu = new ContextMenu();
+            foreach (string available in LocalShellWindow.AvailableShellKinds)
+            {
+                string kind = available;
+                var item = new MenuItem { Header = LocalShellWindow.ShellName(kind) };
+                item.Click += delegate { Run(() => { EnsureWorkspace(); workspace.AddLocalShell(kind); workspace.Activate(); }, null); };
+                menu.Items.Add(item);
+            }
+            menu.PlacementTarget = Find<Button>("LocalTerminalButton"); menu.IsOpen = true;
         }
 
         private LiveSshWindow OpenAgentHost(HostProfile host)
@@ -516,7 +538,9 @@ namespace RelayDesk
         private void RestoreWorkspace()
         {
             string access = AppLock.CaptureAccess();
-            foreach (string id in WorkspaceWindow.SavedHostIds)
+            string[] savedHosts = WorkspaceWindow.SavedHostIds;
+            string[] savedShells = WorkspaceWindow.SavedLocalShellKinds;
+            foreach (string id in savedHosts)
             {
                 AppLock.EnsureAccess(access);
                 HostProfile host = profiles.FirstOrDefault(profile => profile.Id == id);
@@ -525,8 +549,19 @@ namespace RelayDesk
                 OpenProfile(host);
                 AppLock.EnsureAccess(access);
             }
+            var existingShells = (workspace == null ? new string[0] : workspace.OpenLocalShellKinds)
+                .GroupBy(kind => kind).ToDictionary(group => group.Key, group => group.Count());
+            foreach (string kind in savedShells)
+            {
+                AppLock.EnsureAccess(access);
+                if (!LocalShellWindow.AvailableShellKinds.Contains(kind)) continue;
+                int open;
+                if (existingShells.TryGetValue(kind, out open) && open > 0) { existingShells[kind] = open - 1; continue; }
+                EnsureWorkspace(); workspace.AddLocalShell(kind);
+            }
             AppLock.EnsureAccess(access);
-            footer.Text = "Restored saved host tabs. Sign in and share each connection explicitly.";
+            if (workspace != null) workspace.Activate();
+            footer.Text = "Restored saved tabs with fresh local shells. Sign in and share SSH connections explicitly.";
         }
 
         private void ImportSsh()

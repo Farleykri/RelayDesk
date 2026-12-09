@@ -29,6 +29,8 @@ namespace RelayDesk
         public bool AgentEnabled { get; set; }
         public bool AgentFilesEnabled { get; set; }
         public string AgentCommandMode { get; set; }
+        public bool AutoConfigSnapshots { get; set; }
+        public string ConfigSnapshotCommand { get; set; }
         public int ShareMinutes { get; set; }
         public string DeviceType { get; set; }
         public string JumpHost { get; set; }
@@ -527,6 +529,10 @@ namespace RelayDesk
             if (mode != "full" && mode != "approve" && mode != "diagnostics" && mode != "blocked")
                 throw new ArgumentException("Choose full, approve, diagnostics, or blocked for agent command access.");
             profile.AgentCommandMode = mode;
+            profile.ConfigSnapshotCommand = (profile.ConfigSnapshotCommand ?? "").Trim();
+            if ((profile.AutoConfigSnapshots || profile.ConfigSnapshotCommand.Length != 0) &&
+                !Regex.IsMatch(profile.ConfigSnapshotCommand, @"\A[\x20-\x7e]{1,512}\z"))
+                throw new ArgumentException("Automatic snapshots require a single read-only configuration command of 1 to 512 printable ASCII characters.");
             if (profile.ShareMinutes < 0 || profile.ShareMinutes > 1440)
                 throw new ArgumentException("Sharing duration must be from 0 to 1440 minutes; 0 means until stopped.");
             string device = String.IsNullOrWhiteSpace(profile.DeviceType) ? "auto" : profile.DeviceType.Trim().ToLowerInvariant();

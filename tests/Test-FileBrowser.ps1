@@ -17,7 +17,7 @@ internal static class FileBrowserFixture
     private static readonly byte[] Handle = { 7, 11 };
     public static int Main(string[] args)
     {
-        InvalidPaths(); ListDirectory(); BinaryRead(); SymlinkRead(); UploadAndVerify(false); UploadAndVerify(true); ChangedDestination();
+        InvalidPaths(); ListDirectory(); BinaryRead(); SymlinkRead(); UploadAndVerify(false); UploadAndVerify(true); ChangedDestination(); ConfirmedDestination(args[0]);
         Console.WriteLine("RelayDesk file browser path validation, directory listing, binary transfer, atomic save, changed-file rejection and readback checks passed.");
         return 0;
     }
@@ -88,6 +88,21 @@ internal static class FileBrowserFixture
             using (var client = new DesktopSftpClient(responses, requests)) Reject(() => client.WriteBytes("/existing", Encoding.UTF8.GetBytes("new"), null));
             Check(!RequestTypes(requests).Contains((byte)200), "A changed destination was overwritten.");
             Check(RequestTypes(requests).Last() == 13, "A rejected upload did not remove its own staging file.");
+        }
+    }
+    private static void ConfirmedDestination(string root)
+    {
+        string source = Path.Combine(root, "confirmed-source.bin"); File.WriteAllBytes(source, new byte[] { 1, 2, 3 });
+        using (var responses = Version()) using (var requests = new MemoryStream())
+        {
+            Attrs(responses, 1, 0, 0x41ed); Canonical(responses, 2, "/"); Status(responses, 3, 2); responses.Position = 0;
+            using (var client = new DesktopSftpClient(responses, requests)) Check(client.InspectFile("/new.bin") == "missing", "A missing destination was not identified for confirmation.");
+        }
+        using (var responses = Version()) using (var requests = new MemoryStream())
+        {
+            Attrs(responses, 1, 0, 0x41ed); Canonical(responses, 2, "/"); Attrs(responses, 3, 3, 0x81a4); responses.Position = 0;
+            using (var client = new DesktopSftpClient(responses, requests)) Reject(() => client.Upload(source, "/new.bin", null, "missing", null));
+            Check(!RequestTypes(requests).Contains((byte)3) && !RequestTypes(requests).Contains((byte)200), "A destination created after confirmation was opened or overwritten.");
         }
     }
     private static uint ReadSequence(Stream wire, uint id, string path, byte[] payload)

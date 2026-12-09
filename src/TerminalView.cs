@@ -16,6 +16,13 @@ namespace RelayDesk
         private IList<TerminalRow> rows = new List<TerminalRow>();
         private int selectionStart = -1;
         private int selectionEnd = -1;
+        private TerminalSearchWindow searchWindow;
+        private string searchQuery = "";
+        private bool searchMatchCase;
+        private readonly List<SearchMatch> searchMatches = new List<SearchMatch>();
+        private int searchIndex = -1;
+        private readonly System.Windows.Threading.DispatcherTimer searchRefresh = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        private sealed class SearchMatch { internal int Start; internal int End; }
 
         internal TerminalView()
         {
@@ -29,6 +36,7 @@ namespace RelayDesk
             CanContentScroll = false;
             canvas = new TerminalCanvas(this);
             Content = canvas;
+            searchRefresh.Tick += delegate { searchRefresh.Stop(); RefreshSearch(false); };
             ScrollChanged += delegate { canvas.InvalidateVisual(); };
             SizeChanged += delegate { canvas.InvalidateMeasure(); canvas.InvalidateVisual(); };
             PreviewMouseWheel += delegate(object sender, MouseWheelEventArgs args)
@@ -41,7 +49,13 @@ namespace RelayDesk
             };
             PreviewKeyDown += delegate(object sender, KeyEventArgs args)
             {
-                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && args.Key == Key.C && SelectedText.Length != 0)
+                if (args.Handled) return;
+                if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && args.Key == Key.F)
+                {
+                    args.Handled = true;
+                    OpenSearch();
+                }
+                else if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && args.Key == Key.C && SelectedText.Length != 0)
                 {
                     CopySelection();
                     args.Handled = true;
@@ -61,6 +75,10 @@ namespace RelayDesk
             ContextMenu = new ContextMenu();
             ContextMenu.Items.Add(copy);
             ContextMenu.Items.Add(all);
+            var find = new MenuItem { Header = "Find...", InputGestureText = "Ctrl+F" };
+            find.Click += delegate { OpenSearch(); };
+            ContextMenu.Items.Add(find);
+            Unloaded += delegate { if (searchWindow != null) searchWindow.Close(); };
         }
 
         internal void UpdateScreen(TerminalScreen value)
@@ -70,9 +88,101 @@ namespace RelayDesk
             rows = value == null ? new List<TerminalRow>() : value.GetDisplayRows();
             if (selectionStart > rows.Count * Columns || selectionEnd > rows.Count * Columns)
                 selectionStart = selectionEnd = -1;
+            if (searchQuery.Length != 0)
+            {
+                searchMatches.Clear();
+                if (!searchRefresh.IsEnabled) searchRefresh.Start();
+                if (searchWindow != null) searchWindow.UpdateCount();
+            }
             canvas.InvalidateMeasure();
             canvas.InvalidateVisual();
-            if (follow) Dispatcher.BeginInvoke(new Action(ScrollToEnd), System.Windows.Threading.DispatcherPriority.Background);
+            if (follow && searchQuery.Length == 0) Dispatcher.BeginInvoke(new Action(delegate { if (searchQuery.Length == 0) ScrollToEnd(); }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        internal void OpenSearch()
+        {
+            AppLock.EnsureAccess();
+            if (searchWindow == null)
+            {
+                var window = new TerminalSearchWindow(this);
+                Window owner = Window.GetWindow(this);
+                if (owner != null) window.Owner = owner;
+                searchWindow = window;
+                window.Closed += delegate { searchRefresh.Stop(); searchWindow = null; searchQuery = ""; searchMatches.Clear(); searchIndex = -1; canvas.InvalidateVisual(); };
+                window.Show();
+            }
+            searchWindow.Activate();
+            searchWindow.FocusQuery();
+        }
+
+        internal int SearchCount { get { return searchMatches.Count; } }
+        internal int SearchIndex { get { return searchIndex; } }
+        internal bool SearchPending { get { return searchRefresh.IsEnabled; } }
+        internal void Search(string query, bool matchCase)
+        {
+            searchRefresh.Stop(); searchQuery = query ?? ""; searchMatchCase = matchCase; searchIndex = -1;
+            RefreshSearch(true);
+        }
+        internal void MoveSearch(int direction)
+        {
+            if (searchMatches.Count == 0) return;
+            searchIndex = (searchIndex + direction + searchMatches.Count) % searchMatches.Count;
+            canvas.ScrollToCell(searchMatches[searchIndex].Start);
+            canvas.InvalidateVisual();
+            if (searchWindow != null) searchWindow.UpdateCount();
+        }
+        private void RefreshSearch(bool scroll)
+        {
+            searchMatches.Clear();
+            if (searchQuery.Length != 0)
+            {
+                var text = new StringBuilder();
+                var starts = new List<int>();
+                var ends = new List<int>();
+                for (int row = 0; row < rows.Count; row++)
+                {
+                    TerminalRow line = rows[row];
+                    int columns = line.WrappedColumns;
+                    if (columns == 0)
+                        for (int column = 0; column < line.Cells.Length; column++)
+                            if (line.Cells[column].Width != 0 && !line.Cells[column].Hidden && !String.IsNullOrEmpty(line.Cells[column].Text) && line.Cells[column].Text != " ") columns = column + line.Cells[column].Width;
+                    for (int column = 0; column < columns; column++)
+                    {
+                        TerminalCell cell = line.Cells[column];
+                        if (cell.Width == 0) continue;
+                        string value = cell.Hidden ? new string(' ', Math.Max(1, cell.Width)) : cell.Text ?? " ";
+                        foreach (char character in value) { text.Append(character); starts.Add(row * Columns + column); ends.Add(row * Columns + column + Math.Max(1, cell.Width)); }
+                    }
+                    if (line.WrappedColumns == 0) { text.Append('\n'); starts.Add(-1); ends.Add(-1); }
+                }
+                string content = text.ToString();
+                for (int offset = 0; offset <= content.Length - searchQuery.Length; )
+                {
+                    int found = content.IndexOf(searchQuery, offset, searchMatchCase ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+                    if (found < 0) break;
+                    int last = found + searchQuery.Length - 1;
+                    if (starts[found] >= 0 && ends[last] >= 0) searchMatches.Add(new SearchMatch { Start = starts[found], End = ends[last] });
+                    offset = found + searchQuery.Length;
+                }
+            }
+            searchIndex = searchMatches.Count == 0 ? -1 : Math.Max(0, Math.Min(searchIndex, searchMatches.Count - 1));
+            if (scroll && searchIndex >= 0) canvas.ScrollToCell(searchMatches[searchIndex].Start);
+            canvas.InvalidateVisual();
+            if (searchWindow != null) searchWindow.UpdateCount();
+        }
+        private int SearchHighlight(int cell)
+        {
+            if (searchIndex >= 0 && searchIndex < searchMatches.Count && cell >= searchMatches[searchIndex].Start && cell < searchMatches[searchIndex].End) return 2;
+            int low = 0, high = searchMatches.Count - 1;
+            while (low <= high)
+            {
+                int middle = (low + high) / 2;
+                SearchMatch match = searchMatches[middle];
+                if (cell < match.Start) high = middle - 1;
+                else if (cell >= match.End) low = middle + 1;
+                else return 1;
+            }
+            return 0;
         }
 
         internal string Text { get { return screen == null ? "" : screen.GetTranscript(); } }
@@ -170,7 +280,9 @@ namespace RelayDesk
                         int background = cell.Inverse ? cell.Foreground : cell.Background;
                         int cellIndex = row * owner.Columns + column;
                         bool selected = start >= 0 && cellIndex >= start && cellIndex < end;
-                        drawing.DrawRectangle(selected ? BrushFor(unchecked((int)0xff34576c)) : BrushFor(background), null,
+                        int match = owner.SearchHighlight(cellIndex);
+                        if (match != 0 && !selected) foreground = unchecked((int)0xfffff5df);
+                        drawing.DrawRectangle(selected ? BrushFor(unchecked((int)0xff34576c)) : match == 2 ? BrushFor(unchecked((int)0xff9c5d10)) : match == 1 ? BrushFor(unchecked((int)0xff5b4b1d)) : BrushFor(background), null,
                             new Rect(x, y, cellWidth * Math.Max(1, cell.Width), CellHeight));
                         if (!cell.Hidden && !String.IsNullOrEmpty(cell.Text) && cell.Text != " ")
                         {
@@ -205,6 +317,16 @@ namespace RelayDesk
                     brushes[color] = brush;
                 }
                 return brush;
+            }
+
+            internal void ScrollToCell(int cell)
+            {
+                owner.UpdateLayout();
+                double top = Inset + (cell / owner.Columns) * CellHeight;
+                owner.ScrollToVerticalOffset(Math.Max(0, top - owner.ViewportHeight / 3));
+                double left = Inset + (cell % owner.Columns) * cellWidth;
+                if (left < owner.HorizontalOffset) owner.ScrollToHorizontalOffset(left);
+                else if (left + cellWidth > owner.HorizontalOffset + owner.ViewportWidth) owner.ScrollToHorizontalOffset(Math.Max(0, left + cellWidth - owner.ViewportWidth));
             }
 
             private FormattedText MakeText(string text, Brush foreground, bool bold, bool italic)

@@ -27,6 +27,20 @@ namespace RelayDesk
 {
     internal static class Workbench { internal static void UseDarkTitle(Window value) { } }
 
+    internal sealed class LocalShellWindow
+    {
+        internal string ShellKind { get; private set; }
+        internal HostProfile Profile { get; private set; }
+        internal bool IsRunning { get; private set; }
+        internal event EventHandler StatusChanged;
+        internal LocalShellWindow(string kind) { ShellKind = kind; Profile = new HostProfile { Id = "local-shell-" + kind, Name = kind }; }
+        internal UIElement TakeSessionContent() { return new Grid(); }
+        internal void StartEmbeddedSession() { IsRunning = true; if (StatusChanged != null) StatusChanged(this, EventArgs.Empty); }
+        internal void CloseEmbeddedSession() { IsRunning = false; if (StatusChanged != null) StatusChanged(this, EventArgs.Empty); }
+        internal void OnAppLocked(bool disconnect) { IsRunning = false; }
+        internal void OnAppUnlocked() { }
+    }
+
     internal sealed class LiveSshWindow
     {
         internal string ProfileId;

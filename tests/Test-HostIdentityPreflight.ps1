@@ -30,6 +30,8 @@ namespace RelayDesk
         internal bool IsRunning { get; private set; }
         internal int Starts;
         internal SshTerminal(HostProfile profile) { }
+        internal static SshTerminal CreateLocalShell(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
+        internal static string LocalShellExecutable(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
         internal void Start() { Starts++; IsRunning = true; }
         internal void Send(string value) { throw new InvalidOperationException("No SSH input is expected in this fixture."); }
         internal void Emit(string value) { if (Output != null) Output(value); }
@@ -289,7 +291,7 @@ internal static class HostIdentityPreflightFixture
 $desktopSources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File | Where-Object { $_.Name -notin 'SshTerminal.cs', 'HostKeyTrust.cs', 'Mcp.cs', 'AgentFiles.cs' } | ForEach-Object FullName)
 & (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:HostIdentityPreflightFixture "/out:$binary" `
     "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" `
-    "/reference:$framework\System.Xaml.dll" "/reference:$framework\System.Web.Extensions.dll" "/reference:$framework\System.Security.dll" /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
+    "/reference:$framework\System.Xaml.dll" "/reference:$framework\System.Web.Extensions.dll" "/reference:$framework\System.Security.dll" /reference:System.Data.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     @desktopSources $source
 if ($LASTEXITCODE -ne 0) { throw 'Host identity preflight fixture compilation failed.' }
 & $binary $testRoot

@@ -32,7 +32,7 @@ Never disable ExecutionPolicy, SmartScreen, certificate validation, or SSH host-
 
 Do not import hosts, broaden MCP grants, connect to SSH targets, save credentials, replace host keys, or edit unrelated client settings as part of installing the app. Those are separate user decisions.
 
-Passwords belong in RelayDesk's masked local fields, not in chat or commands. First-use SSH identity must be compared with an independent trusted fingerprint. A network scan alone is not verification.
+Passwords belong in RelayDesk's masked local fields, not in chat or commands. For a new host, review its endpoint, key type and SHA256 fingerprint, then choose **Accept key** or **Reject** without retyping the fingerprint. Comparing it with an independently trusted source is recommended; a network scan alone is not verification. Changed or revoked keys remain blocked.
 
 ## Manual installation
 
