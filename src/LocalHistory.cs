@@ -18,6 +18,7 @@ namespace RelayDesk
         public string HostId { get; set; }
         public string HostName { get; set; }
         public string SessionId { get; set; }
+        public string RequestId { get; set; }
         public string Actor { get; set; }
         public string Kind { get; set; }
         public string Text { get; set; }
@@ -49,6 +50,8 @@ namespace RelayDesk
 
     public sealed class HistorySettings
     {
+        public bool RecordNewSessions { get; set; }
+        public bool RequireWorkingLogging { get; set; }
         public int RetentionDays { get; set; }
         public string[] Redactions { get; set; }
         public HistorySettings() { RetentionDays = 30; Redactions = new string[0]; }
@@ -93,6 +96,20 @@ namespace RelayDesk
             return TryAudit(delegate { Record(hostId, hostName, sessionId, actor, kind, text, status); }, out error);
         }
 
+        internal static bool TryRecordRequest(string hostId, string hostName, string sessionId, string actor, string kind, string text, string status, string requestId, out string error)
+        {
+            return TryAudit(delegate { RecordRequest(hostId, hostName, sessionId, actor, kind, text, status, requestId); }, out error);
+        }
+
+        internal static bool TryRecordOutputForRequest(HostProfile profile, string sessionId, string requestId, string text, out string error)
+        {
+            return TryAudit(delegate
+            {
+                if (profile != null && IsRecording(sessionId))
+                    RecordRequest(profile.Id, profile.Name, sessionId, "terminal", "output", text, "recorded", requestId);
+            }, out error);
+        }
+
         private static bool TryAudit(Action operation, out string error)
         {
             try { operation(); error = null; return true; }
@@ -101,13 +118,18 @@ namespace RelayDesk
 
         internal static void Record(string hostId, string hostName, string sessionId, string actor, string kind, string text, string status)
         {
+            RecordRequest(hostId, hostName, sessionId, actor, kind, text, status, null);
+        }
+
+        internal static void RecordRequest(string hostId, string hostName, string sessionId, string actor, string kind, string text, string status, string requestId)
+        {
             if (String.Equals(kind, "password", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(kind, "passphrase", StringComparison.OrdinalIgnoreCase) ||
                 String.Equals(kind, "credential", StringComparison.OrdinalIgnoreCase)) return;
             var entry = new HistoryEntry
             {
                 Id = Guid.NewGuid().ToString("N"), TimestampUtc = DateTime.UtcNow,
-                HostId = hostId ?? "", HostName = hostName ?? "", SessionId = sessionId ?? "",
+                HostId = hostId ?? "", HostName = hostName ?? "", SessionId = sessionId ?? "", RequestId = requestId ?? "",
                 Actor = actor ?? "", Kind = kind ?? "", Text = Redact(text ?? ""), Status = status ?? ""
             };
             if (entry.Text.Length > TextLimit) entry.Text = entry.Text.Substring(0, TextLimit) + "\n[Recording chunk truncated.]";
@@ -147,6 +169,32 @@ namespace RelayDesk
         {
             return Read(hostId, null).Where(value => value.Kind == "command" && !String.IsNullOrWhiteSpace(value.Text))
                 .Select(value => value.Text).Distinct(StringComparer.Ordinal).Take(500).ToArray();
+        }
+
+        internal static List<HistoryEntry> ReadSession(string sessionId)
+        {
+            if (String.IsNullOrWhiteSpace(sessionId)) throw new ArgumentException("Select a session first.");
+            var entries = new List<HistoryEntry>();
+            long characters = 0;
+            WithStore(delegate
+            {
+                if (!Directory.Exists(Root)) return;
+                foreach (string path in Directory.GetFiles(Root, "????????.jsonl").OrderBy(value => value, StringComparer.Ordinal))
+                    foreach (string line in File.ReadLines(path, Utf8))
+                    {
+                        if (String.IsNullOrWhiteSpace(line)) continue;
+                        HistoryEntry entry;
+                        try { entry = Json.Deserialize<HistoryEntry>(line); }
+                        catch (ArgumentException error) { throw new IOException("An audit file contains an unreadable record. The session could not be loaded completely.", error); }
+                        if (entry == null) throw new IOException("An audit file contains an empty record. The session could not be loaded completely.");
+                        if (entry.SessionId != sessionId) continue;
+                        characters += (entry.Text ?? "").Length;
+                        if (entries.Count >= 50000 || characters > 33554432)
+                            throw new IOException("This session exceeds the report limit of 50,000 events or 32 MiB of text. Its retained audit files have not been changed.");
+                        entries.Add(entry);
+                    }
+            });
+            return entries.OrderBy(value => value.TimestampUtc).ToList();
         }
 
         internal static void SaveSnippet(string hostId, string name, string command)

@@ -114,7 +114,7 @@ namespace RelayDesk
                         }
                         if (!inspection.HasMatchingEntries)
                         {
-                            ShowHostIdentityFailure("This host has no trusted SSH identity yet. The connection is paused. Choose Verify SSH identity and compare the offered fingerprint with the server console or another trusted source before enrolling it.");
+                            ShowHostIdentityFailure("This host has no trusted SSH identity yet. The connection is paused. Choose Verify SSH identity to review the offered key, then accept or reject it.");
                             return;
                         }
                         hostIdentityBanner.Visibility = Visibility.Collapsed;

@@ -90,12 +90,16 @@
           </StackPanel>
           <Button x:Name="HostNavButton" AutomationProperties.AutomationId="HostNavButton" Style="{StaticResource NavButton}" Content="Hosts"/>
           <Button x:Name="AgentNavButton" AutomationProperties.AutomationId="AgentNavButton" Style="{StaticResource NavButton}" Content="Agent access"/>
+          <Button x:Name="TransfersButton" AutomationProperties.AutomationId="TransfersButton" Style="{StaticResource NavButton}" Content="File transfers"/>
+          <Button x:Name="RemoteDesktopButton" AutomationProperties.AutomationId="RemoteDesktopButton" Style="{StaticResource NavButton}" Content="Remote desktop"/>
+          <Button x:Name="DatabaseButton" AutomationProperties.AutomationId="DatabaseButton" Style="{StaticResource NavButton}" Content="Databases"/>
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom">
           <Button x:Name="AppLockButton" AutomationProperties.AutomationId="AppLockButton" Style="{StaticResource NavButton}" Content="App lock"/>
           <Button x:Name="LockNowButton" AutomationProperties.AutomationId="LockNowButton" Style="{StaticResource NavButton}" Content="Lock now" ToolTip="Ctrl+Shift+L" IsEnabled="False"/>
           <Button x:Name="UpdatesButton" AutomationProperties.AutomationId="UpdatesButton" Style="{StaticResource NavButton}" Content="Check for updates"/>
-          <Button x:Name="LocalTerminalButton" Style="{StaticResource NavButton}" Content="Local PowerShell"/>
+          <Button x:Name="LocalTerminalButton" AutomationProperties.AutomationId="LocalTerminalButton" Style="{StaticResource NavButton}" Content="Local terminal"/>
+          <Button x:Name="SerialConsoleButton" AutomationProperties.AutomationId="SerialConsoleButton" Style="{StaticResource NavButton}" Content="Serial / COM console"/>
           <TextBlock Text="Windows desktop" Style="{StaticResource MutedText}" FontSize="12" Margin="12,3,0,0"/>
         </StackPanel>
         <Border/>

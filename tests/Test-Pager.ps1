@@ -28,6 +28,8 @@ namespace RelayDesk
         internal event Action Exited;
         internal bool IsRunning { get; private set; }
         internal SshTerminal(HostProfile profile) { IsRunning = true; }
+        internal static SshTerminal CreateLocalShell(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
+        internal static string LocalShellExecutable(string kind) { throw new InvalidOperationException("Local shells are not used by this fixture."); }
         internal void Start() { }
         internal void Send(string value) { Sent.Add(value); }
         internal void Emit(string value) { if (Output != null) Output(value); }
@@ -319,7 +321,7 @@ internal static class PagerFixture
         "/reference:$(Join-Path $framework 'System.Xaml.dll')" `
         "/reference:$(Join-Path $framework 'System.Web.Extensions.dll')" `
         "/reference:$(Join-Path $framework 'System.Security.dll')" `
-        /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
+        /reference:System.Data.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
         @desktopSources $fixtureSource
     if ($LASTEXITCODE -ne 0) { throw 'Pager fixture compilation failed.' }
     & $fixtureBinary $testRoot

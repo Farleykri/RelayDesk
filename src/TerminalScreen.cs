@@ -22,7 +22,8 @@ namespace RelayDesk
     internal sealed class TerminalRow
     {
         internal readonly TerminalCell[] Cells;
-        internal TerminalRow(TerminalCell[] cells) { Cells = cells; }
+        internal readonly int WrappedColumns;
+        internal TerminalRow(TerminalCell[] cells, int wrappedColumns = 0) { Cells = cells; WrappedColumns = wrappedColumns; }
         internal string Text
         {
             get
@@ -42,8 +43,9 @@ namespace RelayDesk
         {
             internal readonly TerminalCell[] Cells;
             internal long Revision;
+            internal int WrappedColumns;
             internal Line(int columns, TerminalCell blank) { Cells = Enumerable.Repeat(blank, columns).ToArray(); }
-            internal TerminalRow Snapshot() { return new TerminalRow((TerminalCell[])Cells.Clone()); }
+            internal TerminalRow Snapshot() { return new TerminalRow((TerminalCell[])Cells.Clone(), WrappedColumns); }
         }
         private sealed class ScreenBuffer
         {
@@ -299,11 +301,11 @@ namespace RelayDesk
 
         private void PutText(string text, int width)
         {
-            if (buffer.Wrap && autoWrap) { Index(); buffer.Column = 0; }
+            if (buffer.Wrap && autoWrap) { Index(Columns); buffer.Column = 0; }
             buffer.Wrap = false;
             if (width == 2 && buffer.Column == Columns - 1)
             {
-                if (autoWrap) { Index(); buffer.Column = 0; }
+                if (autoWrap) { Index(buffer.Column); buffer.Column = 0; }
                 else width = 1;
             }
             Line line = buffer.Lines[buffer.Row];
@@ -326,9 +328,10 @@ namespace RelayDesk
             else buffer.Column += width;
         }
 
-        private void Index()
+        private void Index(int wrappedColumns = 0)
         {
             Line line = buffer.Lines[buffer.Row];
+            line.WrappedColumns = wrappedColumns;
             if (lineCompleted != null) lineCompleted(LineText(line));
             CompletedLines++;
             if (buffer.Row == buffer.Bottom) ScrollUp(1);
@@ -602,6 +605,7 @@ namespace RelayDesk
 
         private void EraseCells(Line line, int start, int count)
         {
+            if (count > 0 && start + count >= line.WrappedColumns) line.WrappedColumns = 0;
             TerminalCell blank = Blank();
             for (int column = start; column < Math.Min(Columns, start + count); column++) line.Cells[column] = blank;
             Touch(line);

@@ -33,13 +33,15 @@ namespace RelayDesk
         private CheckBox recordSession;
         private TextBlock auditStatus;
         private string auditWarning;
+        private bool requireWorkingLogging;
+        private string inputAuditRequestId;
         private string hostKeyFailure;
         private readonly StringBuilder connectionDiagnostics = new StringBuilder();
         private Action<string> terminalOutputHandler;
         private Action terminalExitHandler;
 
         internal string ProfileId { get { return profile.Id; } }
-        internal bool IsAgentActive { get { return activeRequest != null || approvalPending; } }
+        internal bool IsAgentActive { get { return activeRequest != null || approvalPending || AutomaticSnapshotsBusy; } }
         internal bool IsShared { get { return sharing != null; } }
         internal event EventHandler StatusChanged;
         private Window DialogOwner { get { return Window.GetWindow(sessionRoot) ?? this; } }
@@ -59,7 +61,10 @@ namespace RelayDesk
             if (updated.Id != profile.Id) return;
             bool connectionChanged = updated.Address != profile.Address || updated.User != profile.User || updated.Port != profile.Port || updated.JumpHost != profile.JumpHost;
             bool policyChanged = updated.AgentCommandMode != profile.AgentCommandMode || updated.ShareMinutes != profile.ShareMinutes || updated.DeviceType != profile.DeviceType ||
+                updated.AutoConfigSnapshots != profile.AutoConfigSnapshots || updated.ConfigSnapshotCommand != profile.ConfigSnapshotCommand ||
                 updated.PersistentMcpAccess != profile.PersistentMcpAccess || updated.PersistentMcpPaused != profile.PersistentMcpPaused;
+            if (connectionChanged || policyChanged || updated.IdentityFile != profile.IdentityFile || updated.CredentialId != profile.CredentialId || updated.AllowLegacyRsaHostKey != profile.AllowLegacyRsaHostKey || updated.PuttySession != profile.PuttySession)
+                StopSessionAssist("Metrics stopped: host settings changed.");
             if (connectionChanged || policyChanged)
                 StopSharing(connectionChanged ? "The saved host endpoint changed. Open a new connection to use it; this terminal is private."
                     : "The host access policy changed. Review it and share this session again explicitly.");
@@ -75,6 +80,8 @@ namespace RelayDesk
                 profile.PersistentMcpAccess = updated.PersistentMcpAccess;
                 profile.PersistentMcpPaused = updated.PersistentMcpPaused;
                 profile.AutoSignIn = updated.AutoSignIn;
+                profile.AutoConfigSnapshots = updated.AutoConfigSnapshots;
+                profile.ConfigSnapshotCommand = updated.ConfigSnapshotCommand;
                 persistentAccessRequested = updated.PersistentMcpAccess && !updated.PersistentMcpPaused;
             }
             UpdateControls();
@@ -125,6 +132,7 @@ namespace RelayDesk
             shareTimer.Start();
             lineInput.PreviewKeyDown += delegate(object sender, KeyEventArgs args)
             {
+                if (HandleSuggestionKey(args)) return;
                 if (args.Key == Key.Up || args.Key == Key.Down)
                 {
                     var history = LocalHistory.GetCommands(profile.Id);
@@ -172,8 +180,52 @@ namespace RelayDesk
 
         private void RecordAction(string actor, string kind, string text, string outcome)
         {
+            RecordRequestAction(actor, kind, text, outcome, null);
+        }
+
+        private void RecordRequestAction(string actor, string kind, string text, string outcome, string requestId)
+        {
             string error;
-            if (!LocalHistory.TryRecord(profile.Id, profile.Name, localSessionId, actor, kind, text, outcome, out error)) ShowAuditWarning(error);
+            if (!LocalHistory.TryRecordRequest(profile.Id, profile.Name, localSessionId, actor, kind, text, outcome, requestId, out error)) ShowAuditWarning(error);
+        }
+
+        private void EnsureAgentRecording()
+        {
+            try { requireWorkingLogging = LocalHistory.LoadSettings().RequireWorkingLogging; }
+            catch (Exception error)
+            {
+                ShowAuditWarning(error.Message);
+                throw new InvalidOperationException("The recording policy could not be read. No agent input was sent. Repair the local history settings first.");
+            }
+            if (!requireWorkingLogging) return;
+            if (!LocalHistory.IsRecording(localSessionId))
+                throw new InvalidOperationException("This workspace requires recording for agent input. Enable Record output locally in this session first.");
+            if (auditWarning != null)
+                throw new InvalidOperationException("Agent input is paused because local recording failed. Fix the storage problem and choose Retry recording locally.");
+        }
+
+        private void RecordAgentInput(string kind, string text, string requestId)
+        {
+            EnsureAgentRecording();
+            string error;
+            if (!LocalHistory.TryRecordRequest(profile.Id, profile.Name, localSessionId, "agent", kind, text, "dispatching", requestId, out error))
+            {
+                ShowAuditWarning(error);
+                if (requireWorkingLogging) throw new InvalidOperationException("Agent input was not sent because the local audit log could not be written.");
+            }
+            inputAuditRequestId = requestId;
+        }
+
+        private void RetryRecording()
+        {
+            if (!LocalHistory.IsRecording(localSessionId)) throw new InvalidOperationException("Enable Record output locally before retrying recording.");
+            requireWorkingLogging = LocalHistory.LoadSettings().RequireWorkingLogging;
+            LocalHistory.Record(profile.Id, profile.Name, localSessionId, "user", "recording", "Local recording write check succeeded.", "resumed");
+            auditWarning = null;
+            auditStatus.Text = "";
+            auditStatus.Visibility = Visibility.Collapsed;
+            status.Text = "Recording is writable. New agent input can resume; interrupted commands are not repeated.";
+            UpdateControls();
         }
 
         private UIElement BuildSessionTools()
@@ -189,6 +241,7 @@ namespace RelayDesk
             button("Take control", "LiveSshTakeControl", () => { TakeOverForTyping(); lineInput.Focus(); });
             button("Reconnect", "LiveSshReconnect", ReconnectSession);
             button("History & replay", "LiveSshHistory", () => new HistoryWindow(profile) { Owner = DialogOwner }.Show());
+            button("Retry recording", "LiveSshRetryRecording", RetryRecording);
             button("Files", "LiveSshFiles", () => new FileBrowserWindow(profile) { Owner = DialogOwner }.Show());
             button("Host tools", "LiveSshHostTools", () => new HostToolsWindow(Platform.CopyProfile(profile), null, edited =>
             {
@@ -216,8 +269,8 @@ namespace RelayDesk
             button("Snippets", "LiveSshSnippets", PickSnippet);
             recordSession = new CheckBox { Content = "Record output locally", Margin = new Thickness(3, 8, 4, 5) };
             AutomationProperties.SetAutomationId(recordSession, "LiveSshRecord");
-            recordSession.Checked += delegate { LocalHistory.SetRecording(localSessionId, true); };
-            recordSession.Unchecked += delegate { LocalHistory.SetRecording(localSessionId, false); };
+            recordSession.Checked += delegate { LocalHistory.SetRecording(localSessionId, true); RecordAction("user", "recording", "Terminal output recording enabled.", "enabled"); };
+            recordSession.Unchecked += delegate { LocalHistory.SetRecording(localSessionId, false); RecordAction("user", "recording", "Terminal output recording disabled. Subsequent output is not retained.", "disabled"); };
             panel.Children.Add(recordSession);
             var keys = new WrapPanel();
             foreach (string name in new[] { "Tab", "Escape", "Up", "Down", "Left", "Right", "Enter", "QuitPager" })
@@ -240,11 +293,14 @@ namespace RelayDesk
         {
             AppLock.EnsureAccess();
             if (closed) return;
+            StopSessionAssist("Metrics off after reconnect.");
             if (savedConnectionInvalid) throw new InvalidOperationException("The saved host endpoint changed. Close this tab and open the host again from Hosts.");
             ResetHostIdentityCheck();
             StopSharing("Reconnecting. Share the new connection explicitly after login.");
             ClearPendingPassword();
             autoPasswordAttempted = false;
+            inputAuditRequestId = null;
+            RecordAction("user", "connection", "Reconnecting the SSH terminal.", "reconnecting");
             automaticLoginFailed = false;
             DetachTerminalCallbacks();
             terminal.Dispose();
@@ -279,7 +335,7 @@ namespace RelayDesk
                 bool verified = new HostKeyTrustWindow(Platform.CopyProfile(profile)) { Owner = DialogOwner }.ShowDialog() == true;
                 if (!verified || closed || savedConnectionInvalid || generation != hostIdentityGeneration) return;
                 if (hostIdentityBlocked || !terminal.IsRunning) ReconnectSession();
-                else status.Text = "Verified SSH identity is saved locally. Strict host-key checking remains enabled.";
+                else status.Text = "Accepted SSH identity is saved locally. Strict host-key checking remains enabled.";
             }
             catch (Exception error)
             {
@@ -303,7 +359,7 @@ namespace RelayDesk
                 text.IndexOf("Offending ", StringComparison.OrdinalIgnoreCase) >= 0 && text.IndexOf(" key in ", StringComparison.OrdinalIgnoreCase) >= 0)
                 hostKeyFailure = "The saved SSH host identity changed. Verify the server identity independently; RelayDesk will not replace the existing trusted key.";
             else if (hostKeyFailure == null && System.Text.RegularExpressions.Regex.IsMatch(text, @"No [A-Za-z0-9_-]+ host key is known for", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
-                hostKeyFailure = "This SSH host key is not trusted yet. Open Session tools → Verify host key, compare the fingerprint with a trusted source, then reconnect.";
+                hostKeyFailure = "This SSH host key is not trusted yet. Open Session tools → Verify host key to review and accept or reject the offered key.";
             else if (hostKeyFailure == null && text.IndexOf("Host key verification failed", StringComparison.OrdinalIgnoreCase) >= 0)
                 hostKeyFailure = "SSH host-key verification failed. Use Verify host key to inspect the identity; existing trusted keys are never replaced automatically.";
             if (hostKeyFailure != null) ShowHostIdentityFailure(hostKeyFailure);
@@ -368,6 +424,12 @@ namespace RelayDesk
 
         private void AuthorizeAgentInput(string input, bool pager)
         {
+            AuthorizeAgentRequestInput(input, pager, null, false);
+        }
+
+        private void AuthorizeAgentRequestInput(string input, bool pager, string requestId, bool forceApproval)
+        {
+            EnsureAgentRecording();
             string access = AppLock.CaptureAccess();
             if (approvalPending) throw new InvalidOperationException("A local approval is already pending.");
             string mode = profile.AgentCommandMode ?? "full";
@@ -375,25 +437,31 @@ namespace RelayDesk
             if (pager) return;
             if (mode == "diagnostics")
             {
-                bool device = profile.DeviceType == "switch-engine" || screen.GetTranscript().IndexOf("Switch Engine", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool safe = device && input != null && Regex.IsMatch(input, @"^(?:show|display)(?: [A-Za-z0-9_.,:/ -]+)?$", RegexOptions.IgnoreCase);
-                if (!safe && profile.DeviceType == "linux") safe = new[] { "uptime", "uname -a", "df -h", "free -m", "whoami", "id", "pwd" }.Contains(input);
-                if (!safe) throw new InvalidOperationException("This host permits only its configured diagnostic command forms. General terminal input is disabled.");
+                if (!IsDiagnosticInput(input) || (forceApproval && !IsDiagnosticInput(profile.ConfigSnapshotCommand)))
+                    throw new InvalidOperationException("This host permits only its configured diagnostic command forms, including configuration snapshot commands. General terminal input is disabled.");
             }
-            if (mode == "approve")
+            if (mode == "approve" || forceApproval)
             {
+                string approvalText = forceApproval ? GetAutomaticSnapshotApprovalText(input) : input;
                 approvalPending = true;
                 UpdateControls();
                 bool allowed;
                 try
                 {
-                    allowed = ConfirmAgentInput(input);
+                    allowed = ConfirmAgentInput(approvalText);
                 }
                 finally { approvalPending = false; UpdateControls(); }
                 AppLock.EnsureAccess(access);
-                RecordAction("user", "approval", input, allowed ? "approved" : "denied");
+                RecordRequestAction("user", "approval", approvalText, allowed ? "approved" : "denied", requestId);
                 if (!allowed) throw new InvalidOperationException("The user denied this terminal input.");
             }
+        }
+
+        private bool IsDiagnosticInput(string input)
+        {
+            bool device = profile.DeviceType == "switch-engine" || screen.GetTranscript().IndexOf("Switch Engine", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool safe = device && input != null && Regex.IsMatch(input, @"^(?:show|display)(?: [A-Za-z0-9_.,:/ -]+)?$", RegexOptions.IgnoreCase);
+            return safe || (profile.DeviceType == "linux" && new[] { "uptime", "uname -a", "df -h", "free -m", "whoami", "id", "pwd" }.Contains(input));
         }
 
         private bool ConfirmAgentInput(string input)
@@ -427,7 +495,9 @@ namespace RelayDesk
             while (requestOrder.Count > 64)
             {
                 string oldest = requestOrder.Dequeue();
-                if (requests[oldest] != activeRequest) requests.Remove(oldest);
+                if (requests[oldest] == activeRequest || (automaticSnapshotRun != null && requests[oldest] == automaticSnapshotRun.Main))
+                    requestOrder.Enqueue(oldest);
+                else requests.Remove(oldest);
             }
         }
 
@@ -440,6 +510,7 @@ namespace RelayDesk
 
         private void CancelAgentCapture(string message)
         {
+            CancelAutomaticSnapshots(message);
             if (activeRequest == null) return;
             activeRequest.Status = "canceled";
             FinishRequest(activeRequest, null, message);
@@ -450,7 +521,8 @@ namespace RelayDesk
             return new Dictionary<string, object>
             {
                 { "requestId", request.Id }, { "state", request.Status }, { "output", GetRequestOutput(request) },
-                { "error", request.Error }, { "elapsedSeconds", request.Age.Elapsed.TotalSeconds }, { "auditWarning", auditWarning }
+                { "error", request.Error }, { "elapsedSeconds", request.Age.Elapsed.TotalSeconds }, { "auditWarning", auditWarning },
+                { "snapshotStatus", request.SnapshotStatus }, { "beforeSnapshotId", request.SnapshotBeforeId }, { "afterSnapshotId", request.SnapshotAfterId }
             };
         }
 
@@ -502,10 +574,12 @@ namespace RelayDesk
                 }
                 else if (operation == "cancel")
                 {
+                    string requestId = Guid.NewGuid().ToString("N");
+                    RecordAgentInput("key", "CtrlC", requestId);
                     CancelAgentCapture("The agent requested Ctrl+C. Inspect the terminal for the remote outcome.");
                     MarkInputPending();
                     terminal.Send("\u0003");
-                    RecordAction("agent", "key", "CtrlC", "sent");
+                    RecordRequestAction("agent", "dispatch", "CtrlC", "sent", requestId);
                     result = new Dictionary<string, object> { { "sent", "CtrlC" }, { "state", "cancellation_requested" } };
                 }
                 else
@@ -530,19 +604,27 @@ namespace RelayDesk
                     }
                     object submittedValue;
                     bool submit = operation == "text" && arguments.TryGetValue("submit", out submittedValue) && (bool)submittedValue;
+                    bool cancel = operation == "key" && label == "CtrlC";
+                    if (AutomaticSnapshotsBusy && !cancel)
+                        throw new InvalidOperationException("A configuration snapshot sequence is in progress. Wait or take control locally.");
+                    if (profile.AutoConfigSnapshots && !pager && !cancel)
+                        throw new InvalidOperationException("Automatic snapshots require a complete command through start_shared_ssh_command or run_shared_ssh_command. General interactive agent input is disabled for this host.");
+                    string requestId = Guid.NewGuid().ToString("N");
                     bool contextSensitive = !(operation == "key" && label == "CtrlC") && (pager || (profile.AgentCommandMode ?? "full") == "approve");
                     long authorizedScreenVersion = screen.Version;
                     string authorizedLine = screen.TextBeforeCursor;
-                    AuthorizeAgentInput(pager ? label : "Interactive " + operation + ": " + label + (submit ? "\n[Then press Enter, which can execute this input.]" : ""), pager);
+                    AuthorizeAgentRequestInput(pager ? label : "Interactive " + operation + ": " + label + (submit ? "\n[Then press Enter, which can execute this input.]" : ""), pager, requestId, false);
                     DrainOutput();
                     ValidateSharedIdentity(identity);
                     if (contextSensitive && (screen.Version != authorizedScreenVersion || screen.TextBeforeCursor != authorizedLine ||
                         (pager && !PagePrompt.IsMatch(screen.TextBeforeCursor))))
                         throw new InvalidOperationException("The terminal context changed during authorization. Inspect the screen and request this input again.");
                     if ((DateTime.UtcNow - submitted).TotalSeconds > 25) throw new InvalidOperationException("The request expired before input was sent.");
+                    RecordAgentInput(operation, label, requestId);
+                    if (cancel) CancelAgentCapture("The agent requested Ctrl+C. Inspect the terminal for the remote outcome.");
                     MarkInputPending();
                     terminal.Send(value);
-                    RecordAction("agent", operation, label, "sent");
+                    RecordRequestAction("agent", "dispatch", label, "sent", requestId);
                     result = new Dictionary<string, object> { { "sent", true }, { "cursor", outputOffset + agentOutput.Length } };
                 }
                 UpdateControls();
@@ -553,6 +635,7 @@ namespace RelayDesk
 
         internal void OnAppLocked(bool disconnect)
         {
+            StopSessionAssist("Metrics off while locked.");
             InvalidateHostIdentityCheck();
             persistentAccessRequested = false;
             sharingFromPersistent = false;
@@ -639,7 +722,7 @@ namespace RelayDesk
                 string text = await Task.Run(() =>
                 {
                     var captured = new StringBuilder();
-                    string next = ExecuteForAgent(identity, command);
+                    string next = ExecuteAgentCommand(identity, command, true);
                     int pages = 0;
                     while (true)
                     {
@@ -649,7 +732,7 @@ namespace RelayDesk
                         captured.Append(marker < 0 ? next : next.Substring(0, marker)).Append('\n');
                         if (captured.Length > 2097152 || ++pages > 1000) throw new InvalidOperationException("Snapshot exceeded the local capture limit. It was not saved as complete.");
                         if (marker < 0) break;
-                        next = ExecuteForAgent(identity, null);
+                        next = ExecuteAgentCommand(identity, null, true);
                     }
                     if (next.Contains("[Command is still running") || next.Contains("[The terminal is waiting") || next.Contains("[Output truncated by RelayDesk.]"))
                         throw new InvalidOperationException("The configuration command did not finish. Inspect the terminal; no complete snapshot was saved.");

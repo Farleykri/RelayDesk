@@ -63,7 +63,8 @@ namespace RelayDesk
                 PausePersistentHost("The sharing time limit expired. Persistent MCP access is paused.");
                 throw new InvalidOperationException("The sharing time limit expired. Resume access locally to start a new grant.");
             }
-            if (sharing != null && (saved.AgentCommandMode != profile.AgentCommandMode || saved.DeviceType != profile.DeviceType || saved.ShareMinutes != profile.ShareMinutes))
+            if (sharing != null && (saved.AgentCommandMode != profile.AgentCommandMode || saved.DeviceType != profile.DeviceType || saved.ShareMinutes != profile.ShareMinutes ||
+                saved.AutoConfigSnapshots != profile.AutoConfigSnapshots || saved.ConfigSnapshotCommand != profile.ConfigSnapshotCommand))
             {
                 persistentAccessRequested = false;
                 StopSharing("The persistent host policy changed. Open this approved host again to use the new policy.");
@@ -74,6 +75,8 @@ namespace RelayDesk
             profile.AgentCommandMode = saved.AgentCommandMode;
             profile.ShareMinutes = saved.ShareMinutes;
             profile.DeviceType = saved.DeviceType;
+            profile.AutoConfigSnapshots = saved.AutoConfigSnapshots;
+            profile.ConfigSnapshotCommand = saved.ConfigSnapshotCommand;
             profile.AutoSignIn = saved.AutoSignIn;
             profile.CredentialId = saved.CredentialId;
             persistentAccessRequested = true;
@@ -276,11 +279,14 @@ namespace RelayDesk
                 StopSharing("Persistent MCP permission was paused, revoked or blocked.");
                 throw new InvalidOperationException("Persistent MCP permission was paused, revoked or blocked.");
             }
-            if (saved.AgentCommandMode != profile.AgentCommandMode || saved.DeviceType != profile.DeviceType || saved.ShareMinutes != profile.ShareMinutes)
+            if (saved.AgentCommandMode != profile.AgentCommandMode || saved.DeviceType != profile.DeviceType || saved.ShareMinutes != profile.ShareMinutes ||
+                saved.AutoConfigSnapshots != profile.AutoConfigSnapshots || saved.ConfigSnapshotCommand != profile.ConfigSnapshotCommand)
             {
                 profile.AgentCommandMode = saved.AgentCommandMode;
                 profile.DeviceType = saved.DeviceType;
                 profile.ShareMinutes = saved.ShareMinutes;
+                profile.AutoConfigSnapshots = saved.AutoConfigSnapshots;
+                profile.ConfigSnapshotCommand = saved.ConfigSnapshotCommand;
                 persistentAccessRequested = false;
                 StopSharing("The persistent host policy changed. Open this approved host again to use the new policy.");
                 throw new InvalidOperationException("The persistent host policy changed. Open this approved host again to use the new policy.");

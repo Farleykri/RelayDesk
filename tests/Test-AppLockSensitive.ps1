@@ -93,6 +93,12 @@ internal static class AppLockSensitiveFixture
                 Denied(() => new HostToolsWindow(profile), "Credential tools opened while locked.");
                 Denied(() => new HostKeyTrustWindow(profile), "Host identity window opened while locked.");
                 Denied(() => new HistoryWindow(profile), "History opened while locked.");
+                Denied(() => new SerialConsoleWindow(), "Serial console opened while locked.");
+                Denied(() => new DatabaseWindow(), "Database workspace opened while locked.");
+                Denied(() => new RemoteDesktopWindow(), "Remote desktop launcher opened while locked.");
+                Denied(() => new DualFileBrowserWindow(), "Dual file browser opened while locked.");
+                Denied(() => DatabaseClient.Execute(new DatabaseSettings(), "SELECT 1", true, CancellationToken.None, oldEpoch), "Database request did not gate stale access before file or network I/O.");
+                Denied(() => new TerminalView().OpenSearch(), "Terminal search opened while locked.");
                 Denied(() => new LocalAssistantWindow(profile.Name, "private fixture output"), "Local model window opened while locked.");
                 Denied(() => LocalAssistantClient.ChatAsync("http://127.0.0.1:1/v1", "fixture", "fixture", "fixture", CancellationToken.None).GetAwaiter().GetResult(), "Model request was not gated before networking.");
                 Denied(() => new McpClientSetupBackend(Path.Combine(args[0], "helper.exe"), Path.Combine(args[0], "codex"), Path.Combine(args[0], "claude.json"), null), "Client settings backend was not gated.");
@@ -141,7 +147,7 @@ $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $wpf = Join-Path $framework 'WPF'
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $project 'src') -Filter '*.cs' -File | Where-Object Name -NE 'Mcp.cs' | ForEach-Object FullName)
 & (Join-Path $framework 'csc.exe') /nologo /codepage:65001 /target:exe /platform:x64 /langversion:5 /warnaserror+ /main:AppLockSensitiveFixture "/out:$binary" `
-    /reference:System.Security.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
+    /reference:System.Data.dll /reference:System.Security.dll /reference:System.Web.Extensions.dll /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.IO.Compression.dll /reference:System.IO.Compression.FileSystem.dll `
     "/reference:$wpf\WindowsBase.dll" "/reference:$wpf\PresentationCore.dll" "/reference:$wpf\PresentationFramework.dll" "/reference:$framework\System.Xaml.dll" @sources $source
 if ($LASTEXITCODE -ne 0) { throw 'Sensitive-entry app-lock fixture compilation failed.' }
 & $binary $testRoot

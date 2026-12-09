@@ -204,7 +204,9 @@ internal static class TerminalFixture
         "/reference:$(Join-Path $wpf 'PresentationCore.dll')" `
         "/reference:$(Join-Path $wpf 'PresentationFramework.dll')" `
         "/reference:$(Join-Path $framework 'System.Xaml.dll')" `
-        (Join-Path $project 'src\TerminalScreen.cs') (Join-Path $project 'src\TerminalView.cs') $fixtureSource
+        /reference:System.Security.dll /reference:System.Web.Extensions.dll `
+        (Join-Path $project 'src\TerminalScreen.cs') (Join-Path $project 'src\TerminalView.cs') (Join-Path $project 'src\TerminalSearchWindow.cs') `
+        (Join-Path $project 'src\Platform.cs') (Join-Path $project 'src\AppLock.cs') (Join-Path $project 'src\WindowsHello.cs') $fixtureSource
     if ($LASTEXITCODE -ne 0) { throw 'Terminal fixture compilation failed.' }
     & $fixtureBinary
     if ($LASTEXITCODE -ne 0) { throw 'Terminal screen checks failed.' }

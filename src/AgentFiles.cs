@@ -115,6 +115,7 @@ namespace RelayDesk
         private static void RequireApproval(HostProfile profile, string path, string text, byte[] contents, string access)
         {
             AppLock.EnsureAccess(access);
+            ValidateRecordingPolicy(profile, contents != null);
             if (!Environment.UserInteractive)
                 throw new AgentFileException("File access requires an interactive Windows desktop.");
 
@@ -137,6 +138,20 @@ namespace RelayDesk
             var matches = Platform.LoadProfiles().FindAll(candidate => String.Equals(candidate.Id, profile.Id, StringComparison.OrdinalIgnoreCase));
             if (matches.Count != 1 || !SameAuthorizedProfile(matches[0], profile))
                 throw new AgentFileException("The host or its access settings changed during approval. Request access again.");
+            ValidateRecordingPolicy(matches[0], contents != null);
+        }
+
+        private static void ValidateRecordingPolicy(HostProfile profile, bool write)
+        {
+            try
+            {
+                if (LocalHistory.LoadSettings().RequireWorkingLogging)
+                    throw new AgentFileException("Required recording is enabled. Use a recorded shared SSH session instead of a direct agent file request.");
+            }
+            catch (AgentFileException) { throw; }
+            catch (Exception error) { throw new AgentFileException("The recording policy could not be read. File access was not started.", error); }
+            if (write && profile.AutoConfigSnapshots)
+                throw new AgentFileException("Automatic configuration snapshots require the approved shared-session command workflow. Direct agent file writes are disabled for this host.");
         }
 
         private static bool SameAuthorizedProfile(HostProfile current, HostProfile approved)
@@ -144,6 +159,7 @@ namespace RelayDesk
             return current.AgentEnabled && current.AgentFilesEnabled && current.Name == approved.Name &&
                 current.Address == approved.Address && current.Port == approved.Port && current.User == approved.User &&
                 current.IdentityFile == approved.IdentityFile && current.PuttySession == approved.PuttySession &&
+                current.AutoConfigSnapshots == approved.AutoConfigSnapshots && current.ConfigSnapshotCommand == approved.ConfigSnapshotCommand &&
                 current.JumpHost == approved.JumpHost;
         }
 

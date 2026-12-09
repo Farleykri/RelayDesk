@@ -362,6 +362,8 @@ internal static class RelayDeskMcp
             var selected = profiles.FirstOrDefault(profile => string.Equals(profile.Id, hostId, StringComparison.Ordinal));
             if (selected == null)
                 return ToolError("Host is unavailable or has not been enabled for local MCP diagnostics.");
+            if ((fileOperation || name == "linux_health") && LocalHistory.LoadSettings().RequireWorkingLogging)
+                return ToolError("Required recording is enabled. Use a recorded shared SSH session; direct file and Linux diagnostic tools cannot provide session recording.");
             if (fileOperation)
                 return CallFileTool(name, selected, arguments);
             return name == "check_ssh_port" ? CheckPort(selected) : LinuxHealth(selected);
@@ -478,6 +480,8 @@ internal static class RelayDeskMcp
             return ToolError("File requests are disabled on this RelayDesk host profile.");
 
         bool write = name == "write_text_file";
+        if (write && profile.AutoConfigSnapshots)
+            return ToolError("Automatic configuration snapshots are enabled for this host. Use its approved shared-session command workflow; direct agent file writes do not capture before/after configuration.");
         string path = GetString(arguments, "path");
         if (arguments.Count != (write ? 3 : 2) || string.IsNullOrWhiteSpace(path) || path.Length > 1024)
             return ToolError(write ? "Provide only hostId, path, and text." : "Provide only hostId and path.");
@@ -590,6 +594,8 @@ internal static class RelayDeskMcp
         };
 
         AppLock.EnsureAccess(access);
+        if (LocalHistory.LoadSettings().RequireWorkingLogging)
+            return ToolError("Required recording is enabled. Use a recorded shared SSH session for diagnostics.");
         using (var process = Process.Start(start))
         {
             var stdout = Task.Factory.StartNew(() => Capture(process.StandardOutput));

@@ -32,14 +32,22 @@ RelayDesk is a Windows desktop SSH workspace with a local MCP connector. Open yo
 | Keep control | Share a session once or allow a saved host persistently. Pause access, set approval policies, or take the keyboard back. |
 | Lock your workspace | Optional local app lock with Windows Hello, a master-password fallback, idle locking, and MCP enforcement. |
 | Handle interactive terminals | Pager continuation, named keys, command tracking, and incremental output. |
+| Find terminal output | Local Ctrl+F search with highlighted matches across retained scrollback. |
+| Use a console cable | Local serial/COM consoles with explicit port settings and optional output recording. |
+| Work locally | Integrated Windows PowerShell, PowerShell 7 when installed, and Command Prompt tabs. |
+| Reduce repeated typing | Host-scoped command suggestions from local history and snippets; accepting a suggestion never sends it. |
+| Watch a Linux host | Optional CPU, RAM and network indicators over a separate strict SSH connection. |
+| Move files | Dual-pane local/SSH and host-to-host file copies with progress, cancellation and overwrite review. |
+| Open remote desktops | RDP through Windows Remote Desktop and VNC through an installed TigerVNC viewer. |
+| Query databases | SQLite queries using Windows' engine; PostgreSQL and MySQL through installed 64-bit Unicode ODBC drivers. |
 | Keep credentials local | Masked entry and optional Windows-protected password storage with automatic sign-in. |
-| Review your work | Opt-in recording, replay, snapshots, snippets, SFTP tools, and an optional local-model assistant. |
+| Review your work | Session reports, command-linked replay, optional before/after snapshots, recording controls, snippets, SFTP tools, and a local-model assistant. |
 
 ## Get started
 
 1. **Download and open.** [Get the Windows ZIP](https://github.com/Farleykri/RelayDesk/releases/latest/download/RelayDesk-Windows-x64.zip), extract it, and run **RelayDesk.exe**. Keep both executables together. No source build is needed.
 2. **Connect your assistant.** Open **Agent access → Connect Codex or Claude**, choose a client, and approve the settings change. Select **Test RelayDesk**, then reload that client's MCP connection and confirm its tools appear.
-3. **Add a host.** Enter its connection details and optional password under **Credentials**. Open SSH, verify a new server's fingerprint against a trusted source, and sign in locally. Choose **Share session**, or explicitly allow persistent access for that host.
+3. **Add a host.** Enter its connection details and optional password under **Credentials**. Open SSH, review a new server's displayed fingerprint and choose **Accept key** or **Reject**, then sign in locally. Choose **Share session**, or explicitly allow persistent access for that host.
 
 Keep RelayDesk running while the assistant uses your hosts. You can pause a host or take control at any time.
 
